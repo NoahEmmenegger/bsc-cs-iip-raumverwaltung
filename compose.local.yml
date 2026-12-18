@@ -1,0 +1,8 @@
+# Optional: Webdienst lokal auf localhost:3000 freigeben.
+services:
+  client:
+    ports:
+      - "127.0.0.1:3000:3000"
+  server:
+    ports:
+      - "127.0.0.1:8080:8080"

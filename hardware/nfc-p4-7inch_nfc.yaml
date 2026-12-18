@@ -1,0 +1,32 @@
+# ============================================================
+# NFC: PN532 auf I2C (bus_a kommt aus dem Board-Package)
+# ============================================================
+pn532_i2c:
+  id: pn532_board
+  i2c_id: bus_a
+  address: 0x24
+  on_tag:
+    then:
+      - logger.log:
+          format: "Karte erkannt: UID=%s"
+          args: [ 'x.c_str()' ]
+      # Nur auf der Startseite und wenn kein Vorgang läuft
+      - if:
+          condition:
+            and:
+              - lvgl.page.is_showing: nfc_page
+              - lambda: 'return !id(flow_busy);'
+          then:
+            - lambda: |-
+                id(flow_busy) = true;
+                // Die API verlangt die Karten-ID lowercase (auch für den Hash)
+                std::string u = x;
+                for (auto &c : u) c = tolower((unsigned char) c);
+                id(card_uid) = u;
+            - lvgl.label.update:
+                id: nfc_status
+                text: "Karte erkannt - wird geprüft..."
+                text_color: 0x7F849C
+            # Sofort zeichnen, damit der Status während des HTTP-Wartens sichtbar ist
+            - lambda: 'lv_timer_handler(); lv_refr_now(nullptr);'
+            - script.execute: step_scan

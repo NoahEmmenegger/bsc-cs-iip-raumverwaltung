@@ -1,0 +1,44 @@
+# ============================================================
+# OTA Progress Bar (LVGL Overlay)
+# Cookbook: https://esphome.io/cookbook/lvgl/#ota-progress-bar
+# Passwort via Substitution ota_password (Device-YAML).
+# ============================================================
+
+ota:
+  - platform: esphome
+    id: ota_esphome
+    on_begin:
+      - lvgl.widget.show: [ota_scrim, ota_box]
+      - lvgl.label.update:
+          id: ota_label
+          text: "Aktualisierung..."
+      - lvgl.bar.update:
+          id: ota_bar
+          value: 0
+      - lambda: id(lvgl_id).loop();
+    on_progress:
+      - lvgl.bar.update:
+          id: ota_bar
+          value: !lambda "return x;"
+      - lvgl.label.update:
+          id: ota_label
+          text:
+            format: "Aktualisierung... %.0f%%"
+            args: [x]
+      - lambda: id(lvgl_id).loop();
+    on_end:
+      - lvgl.bar.update:
+          id: ota_bar
+          value: 100
+      - lvgl.label.update:
+          id: ota_label
+          text: "Fertig, Neustart..."
+      - lambda: id(lvgl_id).loop();
+    on_error:
+      - lvgl.widget.show: [ota_scrim, ota_box]
+      - lvgl.label.update:
+          id: ota_label
+          text:
+            format: "Update fehlgeschlagen (%u)"
+            args: [x]
+      - lambda: id(lvgl_id).loop();

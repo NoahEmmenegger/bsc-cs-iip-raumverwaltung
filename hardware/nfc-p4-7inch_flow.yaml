@@ -1,0 +1,1838 @@
+# ============================================================
+#  Abläufe gemäss Userflows.drawio – API v1 (Stand 14.12.2026)
+# ============================================================
+#  Scanner-Auth: Authorization: Bearer <api_key> (roher Key im Secret)
+#  Buchung / Check-in / Check-out: Header X-Terminal-Ticket (2 Min, von authenticate)
+#
+#  Karte an Terminal
+#   └─ (1) POST /readers/{readerId}/scans
+#        ├─ UserUnknown        -> Registrierung: QR-Code mit Karten-UID
+#        ├─ PinNotSet          -> Nachricht: PIN im WebInterface festlegen
+#        └─ granted            -> PIN-Eingabe (4–6 Ziffern)
+#             └─ (2) POST /readers/{readerId}/authenticate
+#                  {cardId, pinHash = SHA-256("{cardId}:{pin}")}  -> userId + Ticket
+#                  ├─ InvalidPin          -> PIN nochmals (Sperre nach 5× / 15 Min)
+#                  ├─ Locked              -> Nachricht bis lockedUntil
+#                  ├─ checkedInBookingId  -> (6) POST /readers/{readerId}/check-out
+#                  │                         (laufend: End=jetzt; vor Start: Cancelled)
+#                  └─ sonst               -> (4) POST /readers/{readerId}/check-in
+#                       ├─ granted          -> Nachricht, Ende
+#                       └─ NoActiveBooking  -> freie Zeiten laden
+#                            ├─ heute: GET /rooms/{roomId}/free-slots (RoomFreeSlotsDto)
+#                            └─ anderer Tag: GET /bookings?from&to&activeOnly
+#                                 └─ Start + Ende wählen
+#                                      └─ (5) POST /rooms/{roomId}/bookings (+ Bearer + X-Terminal-Ticket)
+#                                           ├─ checkInOpensAt erreicht -> (4) check-in
+#                                           └─ später                  -> Nachricht, Ende
+#
+#  "Geplante Raumbuchung" läuft nur im WebInterface -> nichts auf dem Terminal.
+# ============================================================
+
+globals:
+  # --- Terminal / Raum ---
+  - id: room_id
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: room_name
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: building_name
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: floor_number
+    type: int
+    restore_value: no
+    initial_value: '0'
+  - id: room_capacity
+    type: int
+    restore_value: no
+    initial_value: '0'
+  - id: room_is_active
+    type: bool
+    restore_value: no
+    initial_value: 'true'
+  - id: room_status_text
+    type: std::string
+    restore_value: no
+    initial_value: '"Status wird geladen..."'
+  - id: room_status_detail
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: room_status_ok
+    type: bool
+    restore_value: no
+    initial_value: 'true'
+  - id: api_key_invalid
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  # --- aktueller Vorgang ---
+  - id: flow_busy
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: card_uid              # lowercase, so wie für den Hash verlangt
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: pin_hash              # nur kurz zwischen Eingabe und Request
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: pin_error_shown       # Fehleranzeige steht, bis wieder getippt wird
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: pin_hint              # Hinweis auf der PIN-Seite (z.B. "PIN falsch")
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: user_id
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: display_name
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: ticket                # X-Terminal-Ticket, 2 Minuten gültig
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: checked_in_booking_id
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: next_step
+    type: int
+    restore_value: no
+    initial_value: '0'
+  - id: msg_text
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: msg_ok
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  # --- Terminal-Buchung ---
+  - id: free_slots            # freie 30-Min-Slots {start, end} (UTC)
+    type: std::vector<std::pair<time_t, time_t>>
+    restore_value: no
+  - id: start_opts            # angebotene Startzeiten (Index = Roller-Zeile)
+    type: std::vector<time_t>
+    restore_value: no
+  - id: start_free            # Roller-Zeile frei (true) oder belegt (false)
+    type: std::vector<bool>
+    restore_value: no
+  - id: end_opts              # angebotene Endzeiten (Index = Roller-Zeile)
+    type: std::vector<time_t>
+    restore_value: no
+  - id: book_start
+    type: time_t
+    restore_value: no
+    initial_value: '0'
+  - id: book_end
+    type: time_t
+    restore_value: no
+    initial_value: '0'
+  - id: book_is_now
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: new_booking_id        # am Terminal erstellte Buchung
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  # --- Kalenderansicht ---
+  - id: cal_mode              # 0=Tag, 1=Woche, 2=Monat
+    type: int
+    restore_value: no
+    initial_value: '1'
+  - id: cal_anchor            # Mitternacht: gewählter Tag / Montag / 1. des Monats
+    type: time_t
+    restore_value: no
+    initial_value: '0'
+  - id: cal_month_offset      # Wochentag-Index (Mo=0) des 1. im Monatsraster
+    type: int
+    restore_value: no
+    initial_value: '0'
+  - id: book_day0             # Mitternacht des gewählten Buchungstags
+    type: time_t
+    restore_value: no
+    initial_value: '0'
+  - id: book_cal_month        # 1. des Monats in der Tag-Wahl
+    type: time_t
+    restore_value: no
+    initial_value: '0'
+  - id: book_cal_offset       # Mo=0 Index des 1. im Raster
+    type: int
+    restore_value: no
+    initial_value: '0'
+  - id: just_booked
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+
+interval:
+  # Raum regelmässig neu laden (falls Reader umgehängt wird)
+  - interval: 15min
+    then:
+      - if:
+          condition: wifi.connected
+          then:
+            - script.execute: fetch_room
+  # Belegungsstatus häufiger aktualisieren
+  - interval: 2min
+    then:
+      - if:
+          condition:
+            and:
+              - wifi.connected
+              - lambda: 'return !id(room_id).empty();'
+          then:
+            - script.execute: fetch_room_status
+  # WLAN-/API-Key-Icons aktualisieren
+  - interval: 5s
+    then:
+      - script.execute: update_status_icon
+
+# ============================================================
+# PIN-Eingabe (vom User im WebInterface definiert, 4–6 Ziffern)
+# ============================================================
+key_collector:
+  - id: pincode_reader
+    source_id: pin_pad
+    min_length: 4
+    max_length: 6
+    end_keys: "#"
+    end_key_required: true
+    back_keys: "<"
+    allowed_keys: "0123456789"
+    timeout: 30s
+    on_progress:
+      # key_collector feuert nach on_result noch ein on_progress mit leerer Eingabe
+      # (clear()). Das würde die "PIN falsch"-Anzeige sofort überschreiben -> ignorieren.
+      - if:
+          condition:
+            lambda: 'return !(x.empty() && id(pin_error_shown));'
+          then:
+            - globals.set:
+                id: pin_error_shown
+                value: 'false'
+            - lvgl.label.update:
+                id: pin_display
+                text: !lambda |-
+                  if (x.empty()) return std::string("_ _ _ _");
+                  std::string s;
+                  size_t n = std::max(x.size(), (size_t) 4);
+                  for (size_t i = 0; i < n; i++) {
+                    s += (i < x.size()) ? "\u2022" : "_";
+                    if (i + 1 < n) s += " ";
+                  }
+                  return s;
+                text_color: 0x000000
+            - lvgl.label.update:
+                id: pin_status
+                text: ""
+    on_result:
+      - lvgl.widget.disable: pin_pad
+      - lvgl.widget.disable: pin_cancel_btn
+      - lvgl.label.update:
+          id: pin_status
+          text: "PIN wird geprüft..."
+          text_color: 0x7F849C
+      # PIN verlässt das Gerät nie: nur SHA-256("{cardId}:{pin}") wird gesendet
+      - lambda: |-
+          // Objekt muss in diesem Stack-Frame bleiben (Hardware-SHA auf ESP32-P4)
+          sha256::SHA256 hasher;
+          hasher.init();
+          hasher.add(id(card_uid) + ":" + x);
+          hasher.calculate();
+          char hex[65];                 // 32 Byte -> 64 Hex-Zeichen (lowercase) + '\0'
+          hasher.get_hex(hex);
+          id(pin_hash) = hex;
+      # Sofort zeichnen, damit der Status während des HTTP-Wartens sichtbar ist
+      - lambda: 'lv_timer_handler(); lv_refr_now(nullptr);'
+      - script.execute: step_auth
+    on_timeout:
+      - script.execute: reset_to_nfc
+
+# ============================================================
+# Ablauf-Scripts
+# ============================================================
+# Übersicht (Kartenflow):
+#   step_scan → [PIN] step_auth → step_checkin | step_checkout
+#                            └─ NoActiveBooking → step_slots → step_book → step_checkin?
+# Öffentlich (ohne Karte): open_room_info, open_room_calendar
+# Zustand: update_status_icon, fetch_room, fetch_room_status
+# Navigation: dispatch(step), show_message, reset_to_nfc, page_timeout
+# ============================================================
+script:
+  # ---------- Status-Icons (Startseite) ----------
+  # WiFi: grün = verbunden, rot = offline (unabhängig von der API)
+  # API: Warnsymbol nur bei ungültigem API-Key (und nur wenn WLAN da ist)
+  - id: update_status_icon
+    mode: single
+    then:
+      - if:
+          condition: wifi.connected
+          then:
+            - lvgl.label.update:
+                id: status_icon
+                text: "\uF1EB"
+                text_color: 0x2ECC71
+            - if:
+                condition:
+                  lambda: 'return id(api_key_invalid);'
+                then:
+                  - lvgl.widget.show: api_status_icon
+                else:
+                  - lvgl.widget.hide: api_status_icon
+          else:
+            - lvgl.label.update:
+                id: status_icon
+                text: "\uF1EB"
+                text_color: 0xE74C3C
+            - lvgl.widget.hide: api_status_icon
+
+  # ---------- Raum zum Reader ----------
+  # GET /rooms/by-reader/{readerId} — setzt room_*, Labels und api_key_invalid.
+  - id: fetch_room
+    mode: single
+    then:
+      - http_request.get:
+          url: !lambda 'return std::string("${api_base}/api/v1/rooms/by-reader/${reader_id}");'
+          request_headers:
+            Accept: application/json
+            Authorization: Bearer ${api_key}
+          capture_response: true
+          max_response_buffer_size: 1kB
+          on_response:
+            then:
+              - if:
+                  condition:
+                    lambda: 'return response->status_code == 200;'
+                  then:
+                    - lambda: |-
+                        id(api_key_invalid) = false;
+                        json::parse_json(body, [](JsonObject root) -> bool {
+                          if (root["id"].is<const char*>())       id(room_id) = root["id"].as<std::string>();
+                          if (root["name"].is<const char*>())     id(room_name) = root["name"].as<std::string>();
+                          if (root["building"].is<const char*>()) id(building_name) = root["building"].as<std::string>();
+                          JsonVariant f = root["floor"];          // integer ODER string
+                          if (f.is<int>())              id(floor_number) = f.as<int>();
+                          else if (f.is<const char*>()) id(floor_number) = atoi(f.as<const char*>());
+                          JsonVariant c = root["capacity"];
+                          if (c.is<int>())              id(room_capacity) = c.as<int>();
+                          else if (c.is<const char*>()) id(room_capacity) = atoi(c.as<const char*>());
+                          if (root["isActive"].is<bool>()) id(room_is_active) = root["isActive"].as<bool>();
+                          return true;
+                        });
+                    - lvgl.label.update:
+                        id: room_label
+                        text: !lambda |-
+                          return id(room_name) + "  |  " + id(building_name) +
+                                 ", Stock " + std::to_string(id(floor_number));
+                    - script.execute: update_status_icon
+                    - script.execute: fetch_room_status
+                  else:
+                    - logger.log:
+                        format: "by-reader: HTTP %d"
+                        args: [ 'response->status_code' ]
+                    - lambda: |-
+                        id(room_id).clear();
+                        id(room_status_ok) = false;
+                        const int sc = response->status_code;
+                        id(api_key_invalid) = (sc == 401 || sc == 403);
+                        if (id(api_key_invalid)) {
+                          id(room_status_text) = "API-Schlüssel ungültig";
+                          id(room_status_detail) = "Kein Zugriff auf die API";
+                        } else {
+                          id(room_status_text) = "Kein Raum";
+                          id(room_status_detail).clear();
+                        }
+                    - lvgl.label.update:
+                        id: room_label
+                        text: !lambda |-
+                          return id(api_key_invalid)
+                            ? std::string("API-Schlüssel ungültig")
+                            : std::string("Terminal keinem Raum zugewiesen");
+                    - lvgl.label.update:
+                        id: room_status_label
+                        text: !lambda 'return id(room_status_text);'
+                        text_color: 0xE74C3C
+                    - lvgl.label.update:
+                        id: room_status_detail_label
+                        text: !lambda 'return id(room_status_detail);'
+                    - script.execute: update_status_icon
+          on_error:
+            - logger.log: "Raum-Abfrage fehlgeschlagen"
+            - script.execute: update_status_icon
+
+  # ---------- Raum-Belegung (Startseite) ----------
+  # GET /rooms/{id}/bookings?activeOnly&from=heute&to=morgen → Frei/Belegt/Reserviert.
+  - id: fetch_room_status
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: 'return id(room_id).empty() || !id(sntp_time).now().is_valid();'
+          then:
+            - lambda: |-
+                if (id(room_id).empty()) {
+                  id(room_status_text) = "Kein Raum";
+                  id(room_status_detail).clear();
+                  id(room_status_ok) = false;
+                } else {
+                  id(room_status_text) = "Uhrzeit fehlt";
+                  id(room_status_detail) = "Status nicht verfügbar";
+                  id(room_status_ok) = false;
+                }
+            - lvgl.label.update:
+                id: room_status_label
+                text: !lambda 'return id(room_status_text);'
+                text_color: 0xE74C3C
+            - lvgl.label.update:
+                id: room_status_detail_label
+                text: !lambda 'return id(room_status_detail);'
+          else:
+            - http_request.get:
+                url: !lambda |-
+                  return std::string("${api_base}/api/v1/rooms/") + id(room_id) +
+                         "/bookings?activeOnly=true";
+                request_headers:
+                  Accept: application/json
+                  Authorization: Bearer ${api_key}
+                capture_response: true
+                max_response_buffer_size: 8kB
+                on_response:
+                  then:
+                    - lambda: |-
+                        auto parse_utc = [](const char *s) -> time_t {
+                          if (s == nullptr || strlen(s) < 19) return 0;
+                          std::string d(s, 19);
+                          d[10] = ' ';
+                          ESPTime t{};
+                          if (!ESPTime::strptime(d, t)) return 0;
+                          t.recalc_timestamp_utc(false);
+                          return t.timestamp > 0 ? t.timestamp : 0;
+                        };
+                        auto hm = [](time_t t) {
+                          return ESPTime::from_epoch_local(t).strftime("%H:%M");
+                        };
+
+                        id(room_status_text) = "Frei";
+                        id(room_status_detail) = "Heute keine aktiven Buchungen";
+                        id(room_status_ok) = true;
+
+                        if (response->status_code != 200) {
+                          id(room_status_text) = "Status unbekannt";
+                          id(room_status_detail) = "Buchungen nicht abrufbar";
+                          id(room_status_ok) = false;
+                          return;
+                        }
+                        if (!id(room_is_active)) {
+                          id(room_status_text) = "Deaktiviert";
+                          id(room_status_detail) = "Raum ist nicht buchbar";
+                          id(room_status_ok) = false;
+                          return;
+                        }
+
+                        JsonDocument doc;
+                        if (deserializeJson(doc, body) || !doc.is<JsonArray>()) {
+                          id(room_status_text) = "Status unbekannt";
+                          id(room_status_detail) = "Antwort ungültig";
+                          id(room_status_ok) = false;
+                          return;
+                        }
+
+                        const time_t now = id(sntp_time).now().timestamp;
+                        ESPTime nloc = ESPTime::from_epoch_local(now);
+                        const time_t day0 = now - (nloc.hour * 3600L + nloc.minute * 60L + nloc.second);
+                        const time_t day1 = day0 + 86400;
+
+                        bool occupied = false;
+                        bool reserved = false;
+                        time_t current_end = 0;
+                        time_t next_start = 0;
+
+                        for (JsonObject b : doc.as<JsonArray>()) {
+                          time_t a = parse_utc(b["start"] | "");
+                          time_t e = parse_utc(b["end"] | "");
+                          if (!a || !e || e <= a) continue;
+                          const char *st = b["status"] | "";
+                          if (strcmp(st, "Cancelled") == 0 || strcmp(st, "CheckedOut") == 0) continue;
+
+                          const bool today = e > day0 && a < day1;
+                          if (a <= now && now < e) {
+                            if (strcmp(st, "CheckedIn") == 0) {
+                              occupied = true;
+                              current_end = e;
+                            } else if (strcmp(st, "Booked") == 0) {
+                              reserved = true;
+                              if (!current_end) current_end = e;
+                            }
+                          } else if (a > now && today) {
+                            if (!next_start || a < next_start) next_start = a;
+                          }
+                        }
+
+                        if (occupied) {
+                          id(room_status_text) = "Belegt";
+                          id(room_status_detail) = current_end
+                              ? ("bis " + hm(current_end))
+                              : std::string("aktuell eingecheckt");
+                          id(room_status_ok) = false;
+                        } else if (reserved) {
+                          id(room_status_text) = "Reserviert";
+                          id(room_status_detail) = current_end
+                              ? ("bis " + hm(current_end) + " – noch nicht eingecheckt")
+                              : std::string("noch nicht eingecheckt");
+                          id(room_status_ok) = false;
+                        } else {
+                          id(room_status_text) = "Frei";
+                          id(room_status_detail) = next_start
+                              ? ("nächste Buchung ab " + hm(next_start))
+                              : std::string("Heute keine weiteren Buchungen");
+                          id(room_status_ok) = true;
+                        }
+                    - lvgl.label.update:
+                        id: room_status_label
+                        text: !lambda 'return id(room_status_text);'
+                        text_color: !lambda |-
+                          if (id(room_status_text) == "Frei") return lv_color_hex(0x2ECC71);
+                          if (id(room_status_text) == "Belegt") return lv_color_hex(0xE74C3C);
+                          if (id(room_status_text) == "Reserviert") return lv_color_hex(0xE67E22);
+                          return lv_color_hex(0x7F849C);
+                    - lvgl.label.update:
+                        id: room_status_detail_label
+                        text: !lambda 'return id(room_status_detail);'
+                on_error:
+                  - lambda: |-
+                      id(room_status_text) = "Status unbekannt";
+                      id(room_status_detail) = "Keine Verbindung";
+                      id(room_status_ok) = false;
+                  - lvgl.label.update:
+                      id: room_status_label
+                      text: "Status unbekannt"
+                      text_color: 0xE74C3C
+                  - lvgl.label.update:
+                      id: room_status_detail_label
+                      text: "Keine Verbindung"
+
+  # ---------- Öffentliche Seiten (ohne Karten-Auth) ----------
+  # Info + Kalender: nur room_id nötig, kein Ticket / keine PIN.
+  - id: show_nfc_home
+    mode: restart
+    then:
+      - script.stop: page_timeout
+      - lvgl.page.show: nfc_page
+      - script.execute: fetch_room_status
+
+  # Info-Seite: Raumdaten aus Globals (nach fetch_room), optionales Foto.
+  - id: open_room_info
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: 'return id(room_id).empty();'
+          then:
+            - globals.set:
+                id: msg_ok
+                value: 'false'
+            - globals.set:
+                id: msg_text
+                value: '"Terminal keinem Raum zugewiesen"'
+            - script.execute: show_message
+          else:
+            - if:
+                condition:
+                  lambda: 'return std::string("${room_show_image}") == "true";'
+                then:
+                  - lvgl.widget.update:
+                      id: room_photo_img
+                      hidden: false
+                else:
+                  - lvgl.widget.update:
+                      id: room_photo_img
+                      hidden: true
+            - lvgl.label.update:
+                id: info_body
+                text: !lambda |-
+                  std::string s;
+                  s += id(room_name) + "\n\n";
+                  s += "Gebäude: " + id(building_name) + "\n";
+                  s += "Stock: " + std::to_string(id(floor_number)) + "\n";
+                  s += "Kapazität: " + std::to_string(id(room_capacity)) + " Personen\n";
+                  s += std::string("Aktiv: ") + (id(room_is_active) ? "ja" : "nein") + "\n\n";
+                  s += "Status: " + id(room_status_text);
+                  if (!id(room_status_detail).empty())
+                    s += "\n" + id(room_status_detail);
+                  return s;
+            - lvgl.page.show: info_page
+            - script.execute: page_timeout
+
+  # ---------- Kalender: Woche / Tag / Monat ----------
+  # Öffentlich: GET /rooms/{id}/bookings?activeOnly&from&to → LVGL-Views.
+  # cal_mode: 0=Tag, 1=Woche, 2=Monat
+  # cal_anchor: lokaler Mitternacht-Timestamp (Tag / Montag / 1. des Monats)
+
+  - id: cal_set_mode
+    mode: single
+    parameters:
+      mode: int
+    then:
+      - lambda: |-
+          id(cal_mode) = mode;
+          time_t now = id(sntp_time).now().is_valid() ? id(sntp_time).now().timestamp : 0;
+          if (!now) return;
+          ESPTime n = ESPTime::from_epoch_local(now);
+          time_t midnight = now - (n.hour * 3600L + n.minute * 60L + n.second);
+          auto monday_of = [&](time_t ts) -> time_t {
+            ESPTime t = ESPTime::from_epoch_local(ts);
+            int from_mon = (t.day_of_week == 1) ? 6 : (int)(t.day_of_week - 2);
+            ESPTime m = ESPTime::from_epoch_local(ts);
+            time_t mid = ts - (m.hour * 3600L + m.minute * 60L + m.second);
+            return mid - from_mon * 86400L;
+          };
+          auto month_start_of = [&](time_t ts) -> time_t {
+            ESPTime t = ESPTime::from_epoch_local(ts);
+            time_t mid = ts - (t.hour * 3600L + t.minute * 60L + t.second);
+            return mid - (t.day_of_month - 1) * 86400L;
+          };
+          if (mode == 0) {
+            if (id(cal_anchor) == 0) id(cal_anchor) = midnight;
+            else {
+              ESPTime a = ESPTime::from_epoch_local(id(cal_anchor));
+              id(cal_anchor) = id(cal_anchor) - (a.hour * 3600L + a.minute * 60L + a.second);
+            }
+          } else if (mode == 1) {
+            time_t base = id(cal_anchor) ? id(cal_anchor) : midnight;
+            id(cal_anchor) = monday_of(base);
+          } else {
+            // Monatsansicht immer mit aktuellem Monat öffnen
+            id(cal_anchor) = month_start_of(midnight);
+          }
+      - script.execute: cal_reload
+
+  - id: cal_nav
+    mode: single
+    parameters:
+      delta: int
+    then:
+      - lambda: |-
+          if (id(cal_anchor) == 0) return;
+          int mode = id(cal_mode);
+          if (mode == 0) {
+            id(cal_anchor) += (time_t)delta * 86400L;
+          } else if (mode == 1) {
+            id(cal_anchor) += (time_t)delta * 7L * 86400L;
+          } else {
+            time_t ms = id(cal_anchor);
+            if (delta < 0) {
+              ESPTime t = ESPTime::from_epoch_local(ms - 86400L);
+              time_t mid = (ms - 86400L) - (t.hour * 3600L + t.minute * 60L + t.second);
+              id(cal_anchor) = mid - (t.day_of_month - 1) * 86400L;
+            } else {
+              ESPTime n = ESPTime::from_epoch_local(ms);
+              static const int dim[] = {31,28,31,30,31,30,31,31,30,31,30,31};
+              int days = dim[n.month - 1];
+              int y = n.year;
+              if (n.month == 2 && ((y % 4 == 0 && y % 100 != 0) || (y % 400 == 0))) days = 29;
+              id(cal_anchor) = ms + (time_t)days * 86400L;
+            }
+          }
+      - script.execute: cal_reload
+
+  - id: cal_open_day
+    mode: single
+    parameters:
+      day_index: int
+    then:
+      - lambda: |-
+          if (day_index < 0 || day_index > 6) return;
+          id(cal_mode) = 0;
+          id(cal_anchor) = id(cal_anchor) + (time_t)day_index * 86400L;
+      - script.execute: cal_reload
+
+  - id: cal_open_month_day
+    mode: single
+    parameters:
+      cell_index: int
+    then:
+      - lambda: |-
+          if (cell_index < 0 || cell_index > 41) return;
+          // Zelle → Datum inkl. ausgegrauter Vor-/Folgemonatstage
+          time_t day0 = id(cal_anchor) - (time_t)id(cal_month_offset) * 86400L
+                        + (time_t)cell_index * 86400L;
+          id(cal_mode) = 0;
+          id(cal_anchor) = day0;
+      - script.execute: cal_reload
+
+  - id: open_room_calendar
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: 'return id(room_id).empty();'
+          then:
+            - globals.set:
+                id: msg_ok
+                value: 'false'
+            - globals.set:
+                id: msg_text
+                value: '"Terminal keinem Raum zugewiesen"'
+            - script.execute: show_message
+          else:
+            - lambda: |-
+                id(cal_mode) = 1;
+                time_t now = id(sntp_time).now().is_valid() ? id(sntp_time).now().timestamp : 0;
+                if (now) {
+                  ESPTime n = ESPTime::from_epoch_local(now);
+                  time_t midnight = now - (n.hour * 3600L + n.minute * 60L + n.second);
+                  int from_mon = (n.day_of_week == 1) ? 6 : (int)(n.day_of_week - 2);
+                  id(cal_anchor) = midnight - from_mon * 86400L;
+                }
+                lv_label_set_text(id(calendar_empty), "Buchungen werden geladen...");
+                lv_obj_set_hidden(id(calendar_empty), false);
+            - lvgl.page.show: calendar_page
+            - script.execute: page_timeout
+            - script.execute: cal_reload
+
+  - id: cal_reload
+    mode: single
+    then:
+      - lambda: |-
+          // Ansichts-Buttons + Container umschalten
+          int mode = id(cal_mode);
+          // Segmented Control: aktive Ansicht als weisse Pille auf grauem Track
+          auto set_btn = [](lv_obj_t *btn, bool on) {
+            lv_obj_set_style_bg_color(btn, lv_color_hex(on ? 0xFFFFFF : 0xE8E8ED), 0);
+          };
+          set_btn(id(cal_btn_day), mode == 0);
+          set_btn(id(cal_btn_week), mode == 1);
+          set_btn(id(cal_btn_month), mode == 2);
+          if (mode == 0) {
+            lv_obj_set_hidden(id(cal_view_day), false);
+            lv_obj_set_hidden(id(cal_view_week), true);
+            lv_obj_set_hidden(id(cal_view_month), true);
+          } else if (mode == 1) {
+            lv_obj_set_hidden(id(cal_view_day), true);
+            lv_obj_set_hidden(id(cal_view_week), false);
+            lv_obj_set_hidden(id(cal_view_month), true);
+          } else {
+            lv_obj_set_hidden(id(cal_view_day), true);
+            lv_obj_set_hidden(id(cal_view_week), true);
+            lv_obj_set_hidden(id(cal_view_month), false);
+          }
+          lv_obj_set_hidden(id(calendar_empty), false);
+          lv_label_set_text(id(calendar_empty), "Buchungen werden geladen...");
+      - http_request.get:
+          url: !lambda |-
+            auto iso_z = [](time_t ts) -> std::string {
+              return ESPTime::from_epoch_utc(ts).strftime("%Y-%m-%dT%H:%M:%SZ");
+            };
+            int mode = id(cal_mode);
+            time_t from = id(cal_anchor);
+            time_t to = from + 86400L;
+            if (mode == 1) {
+              to = from + 7L * 86400L;
+            } else if (mode == 2) {
+              ESPTime n = ESPTime::from_epoch_local(from);
+              static const int dim[] = {31,28,31,30,31,30,31,31,30,31,30,31};
+              int days = dim[n.month - 1];
+              int y = n.year;
+              if (n.month == 2 && ((y % 4 == 0 && y % 100 != 0) || (y % 400 == 0))) days = 29;
+              to = from + (time_t)days * 86400L;
+            }
+            return std::string("${api_base}/api/v1/rooms/") + id(room_id) +
+                   "/bookings?activeOnly=true&from=" + iso_z(from) + "&to=" + iso_z(to);
+          request_headers:
+            Accept: application/json
+            Authorization: Bearer ${api_key}
+          capture_response: true
+          max_response_buffer_size: 24kB
+          on_response:
+            then:
+              - lambda: |-
+                  auto parse_utc = [](const char *s) -> time_t {
+                    if (s == nullptr || strlen(s) < 19) return 0;
+                    std::string d(s, 19);
+                    d[10] = ' ';
+                    ESPTime t{};
+                    if (!ESPTime::strptime(d, t)) return 0;
+                    t.recalc_timestamp_utc(false);
+                    return t.timestamp > 0 ? t.timestamp : 0;
+                  };
+                  auto hm = [](time_t t) {
+                    return ESPTime::from_epoch_local(t).strftime("%H:%M");
+                  };
+                  auto status_style = [](const char *st, time_t a, time_t e, time_t now,
+                                         std::string &status, uint32_t &col, uint32_t &bg) {
+                    if (strcmp(st, "CheckedIn") == 0) {
+                      status = "Ein"; col = 0xE74C3C; bg = 0xFDECEC;
+                    } else if (a <= now && now < e && strcmp(st, "Booked") == 0) {
+                      status = "Jetzt"; col = 0xE67E22; bg = 0xFEF5E7;
+                    } else if (a > now) {
+                      status = "Plan"; col = 0x3498DB; bg = 0xEBF5FB;
+                    } else {
+                      status = "Res"; col = 0xE67E22; bg = 0xFEF5E7;
+                    }
+                  };
+
+                  static const char *WD[] = {"Mo","Di","Mi","Do","Fr","Sa","So"};
+                  static const char *MON[] = {"","Jan","Feb","Mar","Apr","Mai","Jun",
+                                              "Jul","Aug","Sep","Okt","Nov","Dez"};
+
+                  int mode = id(cal_mode);
+                  time_t anchor = id(cal_anchor);
+                  time_t now = id(sntp_time).now().is_valid() ? id(sntp_time).now().timestamp : 0;
+
+                  // Titel
+                  ESPTime a0 = ESPTime::from_epoch_local(anchor);
+                  if (mode == 0) {
+                    char buf[48];
+                    snprintf(buf, sizeof(buf), "%s %02d.%02d.%04d",
+                             WD[(a0.day_of_week == 1) ? 6 : (a0.day_of_week - 2)],
+                             a0.day_of_month, a0.month, a0.year);
+                    lv_label_set_text(id(calendar_title), buf);
+                  } else if (mode == 1) {
+                    ESPTime a1 = ESPTime::from_epoch_local(anchor + 6L * 86400L);
+                    char buf[64];
+                    snprintf(buf, sizeof(buf), "%02d. - %02d. %s %04d",
+                             a0.day_of_month, a1.day_of_month,
+                             MON[a1.month], a1.year);
+                    lv_label_set_text(id(calendar_title), buf);
+                  } else {
+                    char buf[48];
+                    snprintf(buf, sizeof(buf), "%s %04d", MON[a0.month], a0.year);
+                    lv_label_set_text(id(calendar_title), buf);
+                  }
+                  lv_label_set_text(id(calendar_subtitle), id(room_name).c_str());
+
+                  auto show_empty = [&](const char *msg) {
+                    lv_obj_set_hidden(id(calendar_empty), false);
+                    lv_label_set_text(id(calendar_empty), msg);
+                  };
+
+                  if (response->status_code != 200) {
+                    show_empty("Buchungen nicht abrufbar");
+                    return;
+                  }
+                  JsonDocument doc;
+                  if (deserializeJson(doc, body) || !doc.is<JsonArray>()) {
+                    show_empty("Antwort ungültig");
+                    return;
+                  }
+
+                  struct Bk { time_t a, e; const char *st; };
+                  std::vector<Bk> books;
+                  books.reserve(32);
+                  for (JsonObject b : doc.as<JsonArray>()) {
+                    time_t a = parse_utc(b["start"] | "");
+                    time_t e = parse_utc(b["end"] | "");
+                    if (!a || !e || e <= a) continue;
+                    const char *st = b["status"] | "";
+                    if (strcmp(st, "Cancelled") == 0 || strcmp(st, "CheckedOut") == 0) continue;
+                    books.push_back({a, e, st});
+                  }
+
+                  lv_obj_set_hidden(id(calendar_empty), true);
+
+                  if (mode == 0) {
+                    lv_obj_t *cards[] = {id(cal_dcard_0), id(cal_dcard_1), id(cal_dcard_2), id(cal_dcard_3), id(cal_dcard_4), id(cal_dcard_5), id(cal_dcard_6), id(cal_dcard_7), id(cal_dcard_8), id(cal_dcard_9), id(cal_dcard_10), id(cal_dcard_11)};
+                    lv_obj_t *times[] = {id(cal_dtime_0), id(cal_dtime_1), id(cal_dtime_2), id(cal_dtime_3), id(cal_dtime_4), id(cal_dtime_5), id(cal_dtime_6), id(cal_dtime_7), id(cal_dtime_8), id(cal_dtime_9), id(cal_dtime_10), id(cal_dtime_11)};
+                    lv_obj_t *statuses[] = {id(cal_dstatus_0), id(cal_dstatus_1), id(cal_dstatus_2), id(cal_dstatus_3), id(cal_dstatus_4), id(cal_dstatus_5), id(cal_dstatus_6), id(cal_dstatus_7), id(cal_dstatus_8), id(cal_dstatus_9), id(cal_dstatus_10), id(cal_dstatus_11)};
+                    const int nslots = 12;
+                    for (int i = 0; i < nslots; i++) lv_obj_set_hidden(cards[i], true);
+                    time_t day0 = anchor, day1 = anchor + 86400L;
+                    int shown = 0;
+                    for (auto &b : books) {
+                      if (shown >= nslots) break;
+                      if (!(b.e > day0 && b.a < day1)) continue;
+                      std::string status; uint32_t col=0x7F849C, bg=0xF5F5F7;
+                      if (strcmp(b.st, "CheckedIn") == 0) { status="Eingecheckt"; col=0xE74C3C; bg=0xFDECEC; }
+                      else if (b.a <= now && now < b.e && strcmp(b.st, "Booked") == 0) { status="Laufend"; col=0xE67E22; bg=0xFEF5E7; }
+                      else if (b.a > now) { status="Geplant"; col=0x3498DB; bg=0xEBF5FB; }
+                      else { status="Reserviert"; col=0xE67E22; bg=0xFEF5E7; }
+                      std::string tt = hm(b.a) + " - " + hm(b.e);
+                      lv_label_set_text(times[shown], tt.c_str());
+                      lv_label_set_text(statuses[shown], status.c_str());
+                      lv_obj_set_style_text_color(statuses[shown], lv_color_hex(col), 0);
+                      lv_obj_set_style_bg_color(cards[shown], lv_color_hex(bg), 0);
+                      lv_obj_set_hidden(cards[shown], false);
+                      shown++;
+                    }
+                    if (shown == 0) show_empty("Keine Buchungen an diesem Tag");
+                  } else if (mode == 1) {
+                    lv_obj_t *headers[] = {id(cal_wh_label_0), id(cal_wh_label_1), id(cal_wh_label_2), id(cal_wh_label_3), id(cal_wh_label_4), id(cal_wh_label_5), id(cal_wh_label_6)};
+                    lv_obj_t *hbtns[] = {id(cal_wh_0), id(cal_wh_1), id(cal_wh_2), id(cal_wh_3), id(cal_wh_4), id(cal_wh_5), id(cal_wh_6)};
+                    lv_obj_t *slots[7][4] = {
+                          {id(cal_ws_0_0), id(cal_ws_0_1), id(cal_ws_0_2), id(cal_ws_0_3)},
+                          {id(cal_ws_1_0), id(cal_ws_1_1), id(cal_ws_1_2), id(cal_ws_1_3)},
+                          {id(cal_ws_2_0), id(cal_ws_2_1), id(cal_ws_2_2), id(cal_ws_2_3)},
+                          {id(cal_ws_3_0), id(cal_ws_3_1), id(cal_ws_3_2), id(cal_ws_3_3)},
+                          {id(cal_ws_4_0), id(cal_ws_4_1), id(cal_ws_4_2), id(cal_ws_4_3)},
+                          {id(cal_ws_5_0), id(cal_ws_5_1), id(cal_ws_5_2), id(cal_ws_5_3)},
+                          {id(cal_ws_6_0), id(cal_ws_6_1), id(cal_ws_6_2), id(cal_ws_6_3)}
+                    };
+                    ESPTime today = ESPTime::from_epoch_local(now);
+                    time_t today0 = now ? (now - (today.hour*3600L + today.minute*60L + today.second)) : 0;
+                    int any = 0;
+                    for (int d = 0; d < 7; d++) {
+                      time_t day0 = anchor + (time_t)d * 86400L;
+                      time_t day1 = day0 + 86400L;
+                      ESPTime td = ESPTime::from_epoch_local(day0);
+                      char hdr[24];
+                      snprintf(hdr, sizeof(hdr), "%s\n%02d", WD[d], td.day_of_month);
+                      lv_label_set_text(headers[d], hdr);
+                      bool is_today = (today0 && day0 == today0);
+                      lv_obj_set_style_bg_color(hbtns[d], lv_color_hex(is_today ? 0x89B4FA : 0xE8E8ED), 0);
+                      for (int s = 0; s < 4; s++) lv_obj_set_hidden(slots[d][s], true);
+                      int shown = 0;
+                      for (auto &b : books) {
+                        if (shown >= 4) break;
+                        if (!(b.e > day0 && b.a < day1)) continue;
+                        std::string status; uint32_t col=0x3498DB, bg=0xEBF5FB;
+                        status_style(b.st, b.a, b.e, now, status, col, bg);
+                        std::string tt = hm(b.a) + " - " + hm(b.e);
+                        lv_label_set_text(slots[d][shown], tt.c_str());
+                        lv_obj_set_style_text_color(slots[d][shown], lv_color_hex(col), 0);
+                        lv_obj_set_hidden(slots[d][shown], false);
+                        shown++;
+                        any++;
+                      }
+                    }
+                    if (any == 0) show_empty("Keine Buchungen in dieser Woche");
+                  } else {
+                    lv_obj_t *cells[] = {id(cal_md_0), id(cal_md_1), id(cal_md_2), id(cal_md_3), id(cal_md_4), id(cal_md_5), id(cal_md_6), id(cal_md_7), id(cal_md_8), id(cal_md_9), id(cal_md_10), id(cal_md_11), id(cal_md_12), id(cal_md_13), id(cal_md_14), id(cal_md_15), id(cal_md_16), id(cal_md_17), id(cal_md_18), id(cal_md_19), id(cal_md_20), id(cal_md_21), id(cal_md_22), id(cal_md_23), id(cal_md_24), id(cal_md_25), id(cal_md_26), id(cal_md_27), id(cal_md_28), id(cal_md_29), id(cal_md_30), id(cal_md_31), id(cal_md_32), id(cal_md_33), id(cal_md_34), id(cal_md_35), id(cal_md_36), id(cal_md_37), id(cal_md_38), id(cal_md_39), id(cal_md_40), id(cal_md_41)};
+                    lv_obj_t *labels[] = {id(cal_md_label_0), id(cal_md_label_1), id(cal_md_label_2), id(cal_md_label_3), id(cal_md_label_4), id(cal_md_label_5), id(cal_md_label_6), id(cal_md_label_7), id(cal_md_label_8), id(cal_md_label_9), id(cal_md_label_10), id(cal_md_label_11), id(cal_md_label_12), id(cal_md_label_13), id(cal_md_label_14), id(cal_md_label_15), id(cal_md_label_16), id(cal_md_label_17), id(cal_md_label_18), id(cal_md_label_19), id(cal_md_label_20), id(cal_md_label_21), id(cal_md_label_22), id(cal_md_label_23), id(cal_md_label_24), id(cal_md_label_25), id(cal_md_label_26), id(cal_md_label_27), id(cal_md_label_28), id(cal_md_label_29), id(cal_md_label_30), id(cal_md_label_31), id(cal_md_label_32), id(cal_md_label_33), id(cal_md_label_34), id(cal_md_label_35), id(cal_md_label_36), id(cal_md_label_37), id(cal_md_label_38), id(cal_md_label_39), id(cal_md_label_40), id(cal_md_label_41)};
+                    ESPTime ms = ESPTime::from_epoch_local(anchor);
+                    int from_mon = (ms.day_of_week == 1) ? 6 : (int)(ms.day_of_week - 2);
+                    id(cal_month_offset) = from_mon;
+                    ESPTime today = ESPTime::from_epoch_local(now);
+                    time_t today0 = now ? (now - (today.hour*3600L + today.minute*60L + today.second)) : 0;
+                    // Nicht HIDDEN für Nachbartage — sonst packt Flex den 1. unter Mo
+                    time_t grid0 = anchor - (time_t)from_mon * 86400L;
+                    int counts[42] = {};
+                    for (auto &b : books) {
+                      for (int i = 0; i < 42; i++) {
+                        time_t day0 = grid0 + (time_t)i * 86400L;
+                        time_t day1 = day0 + 86400L;
+                        if (b.e > day0 && b.a < day1) counts[i]++;
+                      }
+                    }
+                    int any = 0;
+                    for (int i = 0; i < 42; i++) {
+                      time_t day0 = grid0 + (time_t)i * 86400L;
+                      ESPTime cd = ESPTime::from_epoch_local(day0);
+                      bool in_month = (cd.month == ms.month && cd.year == ms.year);
+                      bool is_today = (today0 && day0 == today0);
+                      char buf[24];
+                      if (in_month && counts[i] > 0) {
+                        snprintf(buf, sizeof(buf), "%d (%d)", cd.day_of_month, counts[i]);
+                        any += counts[i];
+                        lv_obj_set_style_bg_color(cells[i], lv_color_hex(is_today ? 0x89B4FA : 0xEBF5FB), 0);
+                        lv_obj_set_style_text_color(labels[i], lv_color_hex(0x3498DB), 0);
+                      } else if (in_month) {
+                        snprintf(buf, sizeof(buf), "%d", cd.day_of_month);
+                        lv_obj_set_style_bg_color(cells[i], lv_color_hex(is_today ? 0x89B4FA : 0xF5F5F7), 0);
+                        lv_obj_set_style_text_color(labels[i], lv_color_hex(0x1E1E2E), 0);
+                      } else {
+                        snprintf(buf, sizeof(buf), "%d", cd.day_of_month);
+                        lv_obj_set_style_bg_color(cells[i], lv_color_hex(0xE8E8ED), 0);
+                        lv_obj_set_style_text_color(labels[i], lv_color_hex(0xA6ADC8), 0);
+                      }
+                      lv_label_set_text(labels[i], buf);
+                      lv_obj_set_hidden(cells[i], false);
+                    }
+                    if (any == 0) show_empty("Keine Buchungen in diesem Monat");
+                  }
+          on_error:
+            - lambda: |-
+                lv_obj_set_hidden(id(calendar_empty), false);
+                lv_label_set_text(id(calendar_empty), "Keine Verbindung zum Server");
+
+  # ---------- Verteiler: führt id(next_step) aus ----------
+  # Der Schritt wird als Parameter übergeben und nicht live aus next_step gelesen.
+  # Ruft ein Schritt dispatch erneut auf (HTTP läuft synchron), wird der Aufruf
+  # in die Warteschlange gestellt statt verworfen ("mode: single" hat das verschluckt).
+  - id: dispatch
+    mode: queued
+    max_runs: 5
+    parameters:
+      step: int
+    then:
+      - delay: 1ms
+      - if:
+          condition:
+            lambda: 'return step == ${step_msg};'
+          then:
+            - script.execute: show_message
+      - if:
+          condition:
+            lambda: 'return step == ${step_pin};'
+          then:
+            - lvgl.page.show: pin_page
+            - script.execute: page_timeout
+            - if:
+                condition:
+                  lambda: 'return id(pin_hint).empty();'
+                then:
+                  - lvgl.widget.enable: pin_pad
+                  - lvgl.widget.enable: pin_cancel_btn
+                  - lvgl.label.update:
+                      id: pin_display
+                      text: "_ _ _ _"
+                      text_color: 0x000000
+                  - lvgl.label.update:
+                      id: pin_status
+                      text: ""
+                else:
+                  # Falsche PIN: rot anzeigen, Tastatur 1.5 s sperren
+                  - globals.set:
+                      id: pin_error_shown
+                      value: 'true'
+                  - lvgl.widget.disable: pin_pad
+                  - lvgl.widget.disable: pin_cancel_btn
+                  - lvgl.label.update:
+                      id: pin_display
+                      text: "\uF00D"             # ✕ (Symbol aus montserrat_48)
+                      text_color: 0xE74C3C
+                  - lvgl.label.update:
+                      id: pin_status
+                      text: !lambda 'return id(pin_hint);'
+                      text_color: 0xE74C3C
+                  - globals.set:
+                      id: pin_hint
+                      value: '""'
+                  - delay: 1500ms
+                  - lvgl.widget.enable: pin_pad
+                  - lvgl.widget.enable: pin_cancel_btn
+                  - lvgl.label.update:
+                      id: pin_display
+                      text: "_ _ _ _"
+                      text_color: 0x000000
+      - if:
+          condition:
+            lambda: 'return step == ${step_qr};'
+          then:
+            - lvgl.qrcode.update:
+                id: reg_qr
+                text: !lambda 'return std::string("${register_url}?cardId=") + id(card_uid);'
+            - lvgl.label.update:
+                id: qr_uid
+                text: !lambda 'return std::string("Karten-UID: ") + id(card_uid);'
+            - lvgl.page.show: qr_page
+            - script.execute: page_timeout
+      - if:
+          condition:
+            lambda: 'return step == ${step_checkin};'
+          then:
+            - script.execute: step_checkin
+      - if:
+          condition:
+            lambda: 'return step == ${step_checkout};'
+          then:
+            - script.execute: step_checkout
+      - if:
+          condition:
+            lambda: 'return step == ${step_slots};'
+          then:
+            - script.execute: step_slots
+      - if:
+          condition:
+            lambda: 'return step == ${step_booking};'
+          then:
+            - script.execute: update_end_times
+            - lvgl.page.show: booking_page
+            - script.execute: page_timeout
+
+  # ---------- (1) Karte prüfen ----------
+  # POST /readers/{readerId}/scans {cardId}
+  # granted → PIN; UserUnknown → QR; PinNotSet/Inactive → Nachricht.
+  - id: step_scan
+    then:
+      - delay: 1ms
+      - http_request.post:
+          url: !lambda 'return std::string("${api_base}/api/v1/readers/${reader_id}/scans");'
+          request_headers:
+            Content-Type: application/json
+          json:
+            cardId: !lambda 'return id(card_uid);'
+          capture_response: true
+          max_response_buffer_size: 1kB
+          on_response:
+            then:
+              - lambda: |-
+                  ESP_LOGI("flow", "(1) scans: HTTP %d %s", response->status_code, body.c_str());
+                  id(next_step) = ${step_msg};
+                  id(msg_ok) = false;
+                  if (response->status_code == 404) { id(msg_text) = "Terminal keinem Raum zugewiesen"; return; }
+                  if (response->status_code == 400) { id(msg_text) = "Karte nicht lesbar"; return; }
+                  if (response->status_code != 200) { id(msg_text) = "Serverfehler"; return; }
+                  bool granted = false;
+                  std::string reason;
+                  json::parse_json(body, [&](JsonObject root) -> bool {
+                    granted = root["granted"] | false;
+                    if (root["reason"].is<const char*>()) reason = root["reason"].as<std::string>();
+                    return true;
+                  });
+                  if (granted)                       id(next_step) = ${step_pin};
+                  else if (reason == "UserUnknown")  id(next_step) = ${step_qr};
+                  else if (reason == "PinNotSet")    id(msg_text) = "Noch kein PIN festgelegt\nBitte im WebInterface definieren";
+                  else if (reason == "UserInactive") id(msg_text) = "Benutzer deaktiviert";
+                  else if (reason == "RoomInactive") id(msg_text) = "Raum deaktiviert";
+                  else                               id(msg_text) = "Karte abgelehnt";
+              - script.execute:
+                  id: dispatch
+                  step: !lambda 'return id(next_step);'
+          on_error:
+            - script.execute: net_error
+
+  # ---------- (2) PIN prüfen → userId + Ticket ----------
+  # POST /readers/{readerId}/authenticate {cardId, pinHash}
+  # pinHash = SHA-256("{cardId}:{pin}") hex lowercase; PIN verlässt das Gerät nie.
+  # Ticket (2 Min) → Header X-Terminal-Ticket für Buchung, Check-in und Check-out.
+  - id: step_auth
+    then:
+      - delay: 1ms
+      - http_request.post:
+          url: !lambda 'return std::string("${api_base}/api/v1/readers/${reader_id}/authenticate");'
+          request_headers:
+            Content-Type: application/json
+          json:
+            cardId: !lambda 'return id(card_uid);'
+            pinHash: !lambda 'return id(pin_hash);'
+          capture_response: true
+          max_response_buffer_size: 2kB
+          on_response:
+            then:
+              - lambda: |-
+                  id(pin_hash).clear();
+                  // Body nicht loggen: enthält das Ticket
+                  ESP_LOGI("flow", "(2) authenticate: HTTP %d", response->status_code);
+                  id(next_step) = ${step_msg};
+                  id(msg_ok) = false;
+                  if (response->status_code == 404) { id(msg_text) = "Terminal keinem Raum zugewiesen"; return; }
+                  if (response->status_code == 400) { id(msg_text) = "Anfrage ungültig"; return; }
+                  if (response->status_code != 200) { id(msg_text) = "Anmeldung fehlgeschlagen"; return; }
+
+                  bool granted = false;
+                  std::string reason, locked_until;
+                  json::parse_json(body, [&](JsonObject root) -> bool {
+                    granted = root["granted"] | false;
+                    if (root["reason"].is<const char*>())             reason = root["reason"].as<std::string>();
+                    if (root["userId"].is<const char*>())             id(user_id) = root["userId"].as<std::string>();
+                    if (root["userDisplayName"].is<const char*>())    id(display_name) = root["userDisplayName"].as<std::string>();
+                    if (root["checkedInBookingId"].is<const char*>()) id(checked_in_booking_id) = root["checkedInBookingId"].as<std::string>();
+                    if (root["ticket"].is<const char*>())             id(ticket) = root["ticket"].as<std::string>();
+                    if (root["lockedUntil"].is<const char*>())        locked_until = root["lockedUntil"].as<std::string>();
+                    return true;
+                  });
+
+                  // API liefert UTC ("2026-11-15T14:00:00Z", evtl. ".123" / "+00:00").
+                  // ESPTime::strptime kennt nur "YYYY-MM-DD HH:MM:SS" -> die ersten 19 Zeichen, 'T' -> ' '
+                  auto parse_utc = [](const char *s) -> time_t {
+                    if (s == nullptr || strlen(s) < 19) return 0;
+                    std::string d(s, 19);
+                    d[10] = ' ';
+                    ESPTime t{};
+                    if (!ESPTime::strptime(d, t)) return 0;
+                    t.recalc_timestamp_utc(false);
+                    return t.timestamp > 0 ? t.timestamp : 0;
+                  };
+
+                  ESP_LOGI("flow", "(2) authenticate: granted=%d reason=%s", granted, reason.c_str());
+                  if (granted && !id(user_id).empty() && !id(ticket).empty()) {
+                    // Schon eingecheckt -> CheckOut, sonst CheckIn versuchen
+                    id(next_step) = id(checked_in_booking_id).empty() ? ${step_checkin} : ${step_checkout};
+                  } else if (reason == "InvalidPin") {
+                    // API: nach 5 Fehlversuchen 15 Min Locked (+ lockedUntil)
+                    id(pin_hint) = "PIN falsch - bitte erneut eingeben\nNach 5 Fehlversuchen wird die PIN 15 Min gesperrt";
+                    id(next_step) = ${step_pin};
+                  } else if (reason == "Locked") {
+                    time_t t = parse_utc(locked_until.c_str());
+                    id(msg_text) = t ? "PIN gesperrt bis " + ESPTime::from_epoch_local(t).strftime("%H:%M")
+                                     : std::string("PIN gesperrt");
+                  } else if (reason == "PinNotSet") {
+                    id(msg_text) = "Noch kein PIN festgelegt\nBitte im WebInterface definieren";
+                  } else if (reason == "UserInactive") {
+                    id(msg_text) = "Benutzer deaktiviert";
+                  } else {
+                    id(msg_text) = "Anmeldung fehlgeschlagen";
+                  }
+              - script.execute:
+                  id: dispatch
+                  step: !lambda 'return id(next_step);'
+          on_error:
+            - lambda: 'id(pin_hash).clear();'
+            - script.execute: net_error
+
+  # ---------- (4) Check-in ----------
+  # POST /readers/{readerId}/check-in {userId, bookingId?} + X-Terminal-Ticket
+  # NoActiveBooking → step_slots (Terminal-Buchung); sonst Nachricht.
+  - id: step_checkin
+    then:
+      - http_request.post:
+          url: !lambda 'return std::string("${api_base}/api/v1/readers/${reader_id}/check-in");'
+          request_headers:
+            Content-Type: application/json
+            X-Terminal-Ticket: !lambda 'return id(ticket).c_str();'
+          json: |-
+            root["userId"] = id(user_id);
+            // Nach einer Terminal-Buchung genau diese einchecken
+            if (!id(new_booking_id).empty()) root["bookingId"] = id(new_booking_id);
+          capture_response: true
+          max_response_buffer_size: 1kB
+          on_response:
+            then:
+              - lambda: |-
+                  ESP_LOGI("flow", "(4) check-in: HTTP %d %s", response->status_code, body.c_str());
+                  id(next_step) = ${step_msg};
+                  id(msg_ok) = false;
+                  int sc = response->status_code;
+                  if (sc == 401) {
+                    // Ticket abgelaufen (2 Min) – z.B. weil die Zeitauswahl lange gedauert hat
+                    id(msg_text) = id(just_booked)
+                      ? "Gebucht. Zum Einchecken\nbitte Karte erneut scannen"
+                      : "Sitzung abgelaufen\nBitte Karte erneut scannen";
+                    id(msg_ok) = id(just_booked);
+                    return;
+                  }
+                  if (sc != 200) { id(msg_text) = "Check-in fehlgeschlagen"; return; }
+
+                  bool granted = false;
+                  std::string reason;
+                  json::parse_json(body, [&](JsonObject root) -> bool {
+                    granted = root["granted"] | false;
+                    if (root["reason"].is<const char*>()) reason = root["reason"].as<std::string>();
+                    if (root["userDisplayName"].is<const char*>()) id(display_name) = root["userDisplayName"].as<std::string>();
+                    return true;
+                  });
+
+                  if (granted) {
+                    id(msg_ok) = true;
+                    if (id(just_booked) && id(book_start) > 0) {
+                      id(msg_text) = "Gebucht und eingecheckt\n" +
+                                     ESPTime::from_epoch_local(id(book_start)).strftime("%d.%m.%Y %H:%M") +
+                                     " - " +
+                                     ESPTime::from_epoch_local(id(book_end)).strftime("%H:%M");
+                    } else {
+                      id(msg_text) = "Eingecheckt";
+                    }
+                    if (!id(display_name).empty()) id(msg_text) += "\nWillkommen, " + id(display_name);
+                  } else if (reason == "NoActiveBooking" && !id(just_booked)) {
+                    id(next_step) = ${step_slots};                 // Buchung vorhanden? -> Nein
+                  } else if (reason == "AlreadyCheckedIn") {
+                    id(msg_text) = "Bereits eingecheckt";
+                  } else if (reason == "RoomInactive") {
+                    id(msg_text) = "Raum deaktiviert";
+                  } else if (reason == "UserInactive" || reason == "UserUnknown") {
+                    id(msg_text) = "Benutzer nicht berechtigt";
+                  } else {
+                    id(msg_text) = id(just_booked) ? "Gebucht, aber Check-in fehlgeschlagen"
+                                                   : "Check-in nicht möglich";
+                  }
+              - script.execute:
+                  id: dispatch
+                  step: !lambda 'return id(next_step);'
+          on_error:
+            - script.execute: net_error
+
+  # ---------- (6) Check-out ----------
+  # POST /readers/{readerId}/check-out {userId} + X-Terminal-Ticket
+  # Laufende Buchung endet jetzt; Buchung vor Start wird cancelled.
+  - id: step_checkout
+    then:
+      - http_request.post:
+          url: !lambda 'return std::string("${api_base}/api/v1/readers/${reader_id}/check-out");'
+          request_headers:
+            Content-Type: application/json
+            X-Terminal-Ticket: !lambda 'return id(ticket).c_str();'
+          json:
+            userId: !lambda 'return id(user_id);'
+          capture_response: true
+          max_response_buffer_size: 1kB
+          on_response:
+            then:
+              - lambda: |-
+                  ESP_LOGI("flow", "(6) check-out: HTTP %d %s", response->status_code, body.c_str());
+                  id(msg_ok) = false;
+                  int sc = response->status_code;
+                  if (sc == 401) { id(msg_text) = "Sitzung abgelaufen\nBitte Karte erneut scannen"; return; }
+                  if (sc != 200) { id(msg_text) = "Check-out fehlgeschlagen"; return; }
+                  bool granted = false;
+                  std::string reason;
+                  json::parse_json(body, [&](JsonObject root) -> bool {
+                    granted = root["granted"] | false;
+                    if (root["reason"].is<const char*>()) reason = root["reason"].as<std::string>();
+                    return true;
+                  });
+                  id(msg_ok) = granted;
+                  if (granted) {
+                    id(msg_text) = "Ausgecheckt";
+                    if (!id(display_name).empty()) id(msg_text) += "\nAuf Wiedersehen, " + id(display_name);
+                  } else if (reason == "NotCheckedIn") {
+                    id(msg_text) = "Nicht eingecheckt";
+                  } else {
+                    id(msg_text) = "Check-out nicht möglich";
+                  }
+              - script.execute: show_message
+          on_error:
+            - script.execute: net_error
+
+  # ---------- Buchung: Tag wählen ----------
+  - id: open_book_calendar
+    mode: single
+    then:
+      - lambda: |-
+          time_t now = id(sntp_time).now().is_valid() ? id(sntp_time).now().timestamp : 0;
+          if (!now) return;
+          ESPTime n = ESPTime::from_epoch_local(now);
+          time_t midnight = now - (n.hour * 3600L + n.minute * 60L + n.second);
+          if (id(book_day0) == 0) id(book_day0) = midnight;
+          ESPTime b = ESPTime::from_epoch_local(id(book_day0));
+          id(book_cal_month) = id(book_day0) - (b.day_of_month - 1) * 86400L;
+      - script.execute: book_paint_calendar
+      - lvgl.page.show: book_cal_page
+      - script.execute: page_timeout
+
+  - id: book_cal_nav
+    mode: single
+    parameters:
+      delta: int
+    then:
+      - lambda: |-
+          if (id(book_cal_month) == 0) return;
+          time_t ms = id(book_cal_month);
+          if (delta < 0) {
+            ESPTime t = ESPTime::from_epoch_local(ms - 86400L);
+            time_t mid = (ms - 86400L) - (t.hour * 3600L + t.minute * 60L + t.second);
+            id(book_cal_month) = mid - (t.day_of_month - 1) * 86400L;
+          } else {
+            ESPTime n = ESPTime::from_epoch_local(ms);
+            static const int dim[] = {31,28,31,30,31,30,31,31,30,31,30,31};
+            int days = dim[n.month - 1];
+            int y = n.year;
+            if (n.month == 2 && ((y % 4 == 0 && y % 100 != 0) || (y % 400 == 0))) days = 29;
+            id(book_cal_month) = ms + (time_t)days * 86400L;
+          }
+      - script.execute: book_paint_calendar
+      - script.execute: page_timeout
+
+  - id: book_paint_calendar
+    mode: single
+    then:
+      - lambda: |-
+          // Wichtig: Nachbar-Monatstage sichtbar lassen (nicht HIDDEN) — sonst rutschen
+          // die Tage im Flex-Layout nach links und der 1. wirkt immer wie Montag.
+          static const char *MON[] = {"", "Jan", "Feb", "Mar", "Apr", "Mai", "Jun",
+                                      "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"};
+          lv_obj_t *cells[] = {id(book_md_0), id(book_md_1), id(book_md_2), id(book_md_3), id(book_md_4), id(book_md_5), id(book_md_6), id(book_md_7), id(book_md_8), id(book_md_9), id(book_md_10), id(book_md_11), id(book_md_12), id(book_md_13), id(book_md_14), id(book_md_15), id(book_md_16), id(book_md_17), id(book_md_18), id(book_md_19), id(book_md_20), id(book_md_21), id(book_md_22), id(book_md_23), id(book_md_24), id(book_md_25), id(book_md_26), id(book_md_27), id(book_md_28), id(book_md_29), id(book_md_30), id(book_md_31), id(book_md_32), id(book_md_33), id(book_md_34), id(book_md_35), id(book_md_36), id(book_md_37), id(book_md_38), id(book_md_39), id(book_md_40), id(book_md_41)};
+          lv_obj_t *labels[] = {id(book_md_label_0), id(book_md_label_1), id(book_md_label_2), id(book_md_label_3), id(book_md_label_4), id(book_md_label_5), id(book_md_label_6), id(book_md_label_7), id(book_md_label_8), id(book_md_label_9), id(book_md_label_10), id(book_md_label_11), id(book_md_label_12), id(book_md_label_13), id(book_md_label_14), id(book_md_label_15), id(book_md_label_16), id(book_md_label_17), id(book_md_label_18), id(book_md_label_19), id(book_md_label_20), id(book_md_label_21), id(book_md_label_22), id(book_md_label_23), id(book_md_label_24), id(book_md_label_25), id(book_md_label_26), id(book_md_label_27), id(book_md_label_28), id(book_md_label_29), id(book_md_label_30), id(book_md_label_31), id(book_md_label_32), id(book_md_label_33), id(book_md_label_34), id(book_md_label_35), id(book_md_label_36), id(book_md_label_37), id(book_md_label_38), id(book_md_label_39), id(book_md_label_40), id(book_md_label_41)};
+          time_t now = id(sntp_time).now().is_valid() ? id(sntp_time).now().timestamp : 0;
+          ESPTime tn = ESPTime::from_epoch_local(now ? now : 0);
+          time_t today0 = now ? (now - (tn.hour * 3600L + tn.minute * 60L + tn.second)) : 0;
+
+          time_t ms = id(book_cal_month);
+          ESPTime m = ESPTime::from_epoch_local(ms);
+          int from_mon = (m.day_of_week == 1) ? 6 : (int)(m.day_of_week - 2);
+          id(book_cal_offset) = from_mon;
+
+          char title[40];
+          snprintf(title, sizeof(title), "%s %04d", MON[m.month], m.year);
+          lv_label_set_text(id(book_cal_title), title);
+
+          time_t grid0 = ms - (time_t)from_mon * 86400L;
+          for (int i = 0; i < 42; i++) {
+            time_t day0 = grid0 + (time_t)i * 86400L;
+            ESPTime cd = ESPTime::from_epoch_local(day0);
+            bool in_month = (cd.month == m.month && cd.year == m.year);
+            bool past = today0 && day0 < today0;
+            bool is_today = today0 && day0 == today0;
+            bool selected = id(book_day0) && day0 == id(book_day0);
+            bool selectable = in_month && !past;
+
+            char buf[8];
+            snprintf(buf, sizeof(buf), "%d", cd.day_of_month);
+            lv_label_set_text(labels[i], buf);
+
+            if (!selectable) {
+              lv_obj_set_style_bg_color(cells[i], lv_color_hex(0xE8E8ED), 0);
+              lv_obj_set_style_text_color(labels[i], lv_color_hex(0xA6ADC8), 0);
+              lv_obj_add_state(cells[i], LV_STATE_DISABLED);
+            } else if (selected) {
+              lv_obj_set_style_bg_color(cells[i], lv_color_hex(0x89B4FA), 0);
+              lv_obj_set_style_text_color(labels[i], lv_color_hex(0x1E1E2E), 0);
+              lv_obj_clear_state(cells[i], LV_STATE_DISABLED);
+            } else if (is_today) {
+              lv_obj_set_style_bg_color(cells[i], lv_color_hex(0xEBF5FB), 0);
+              lv_obj_set_style_text_color(labels[i], lv_color_hex(0x1E1E2E), 0);
+              lv_obj_clear_state(cells[i], LV_STATE_DISABLED);
+            } else {
+              lv_obj_set_style_bg_color(cells[i], lv_color_hex(0xF5F5F7), 0);
+              lv_obj_set_style_text_color(labels[i], lv_color_hex(0x1E1E2E), 0);
+              lv_obj_clear_state(cells[i], LV_STATE_DISABLED);
+            }
+            lv_obj_set_hidden(cells[i], false);
+          }
+
+  - id: book_pick_day
+    mode: single
+    parameters:
+      cell_index: int
+    then:
+      - lambda: |-
+          if (cell_index < 0 || cell_index > 41) return;
+          time_t ms = id(book_cal_month);
+          ESPTime m = ESPTime::from_epoch_local(ms);
+          time_t day0 = ms - (time_t)id(book_cal_offset) * 86400L + (time_t)cell_index * 86400L;
+          ESPTime cd = ESPTime::from_epoch_local(day0);
+          if (cd.month != m.month || cd.year != m.year) return;  // Nachbar-Monat
+          time_t now = id(sntp_time).now().is_valid() ? id(sntp_time).now().timestamp : 0;
+          if (now) {
+            ESPTime tn = ESPTime::from_epoch_local(now);
+            time_t today0 = now - (tn.hour * 3600L + tn.minute * 60L + tn.second);
+            if (day0 < today0) return;
+          }
+          id(book_day0) = day0;
+      - script.execute: step_slots
+
+  # ---------- Freie Zeiten laden ----------
+  # Heute: GET /free-slots -> RoomFreeSlotsDto.slots
+  # Andere Tage: Raster aus GET /bookings?from=&to=&activeOnly=true
+  - id: step_slots
+    then:
+      - if:
+          condition:
+            lambda: 'return !id(sntp_time).now().is_valid() || id(room_id).empty();'
+          then:
+            - lambda: |-
+                id(msg_ok) = false;
+                id(msg_text) = id(room_id).empty() ? "Raum unbekannt" : "Uhrzeit nicht synchronisiert";
+            - script.execute: show_message
+          else:
+            - lambda: |-
+                // Standard: heute
+                time_t now = id(sntp_time).now().timestamp;
+                ESPTime n = ESPTime::from_epoch_local(now);
+                time_t midnight = now - (n.hour * 3600L + n.minute * 60L + n.second);
+                if (id(book_day0) == 0) id(book_day0) = midnight;
+            - lvgl.label.update:
+                id: pin_status
+                text: "Freie Zeiten werden geladen..."
+                text_color: 0x7F849C
+            - http_request.get:
+                url: !lambda |-
+                  auto iso_z = [](time_t ts) -> std::string {
+                    return ESPTime::from_epoch_utc(ts).strftime("%Y-%m-%dT%H:%M:%SZ");
+                  };
+                  const time_t now = id(sntp_time).now().timestamp;
+                  ESPTime n = ESPTime::from_epoch_local(now);
+                  const time_t today0 = now - (n.hour * 3600L + n.minute * 60L + n.second);
+                  const time_t day0 = id(book_day0);
+                  std::string base = std::string("${api_base}/api/v1/rooms/") + id(room_id);
+                  // Free-slots nur bis Tagesende; andere Tage über Bookings-Raster
+                  if (day0 == today0)
+                    return base + "/free-slots";
+                  return base + "/bookings?activeOnly=true&from=" + iso_z(day0) +
+                         "&to=" + iso_z(day0 + 86400L);
+                request_headers:
+                  Accept: application/json
+                  Authorization: Bearer ${api_key}
+                capture_response: true
+                max_response_buffer_size: 16kB
+                on_response:
+                  then:
+                    - lambda: |-
+                        ESP_LOGI("flow", "book-day-slots: HTTP %d", response->status_code);
+                        id(next_step) = ${step_msg};
+                        id(msg_ok) = false;
+                        id(free_slots).clear();
+                        id(start_opts).clear();
+                        id(start_free).clear();
+                        if (response->status_code == 401 || response->status_code == 403) {
+                          id(api_key_invalid) = true;
+                          id(msg_text) = "API-Schlüssel ungültig\nKein Zugriff auf die API";
+                          return;
+                        }
+                        if (response->status_code != 200) { id(msg_text) = "Freie Zeiten nicht abrufbar"; return; }
+
+                        auto parse_utc = [](const char *s) -> time_t {
+                          if (s == nullptr || strlen(s) < 19) return 0;
+                          std::string d(s, 19);
+                          d[10] = ' ';
+                          ESPTime t{};
+                          if (!ESPTime::strptime(d, t)) return 0;
+                          t.recalc_timestamp_utc(false);
+                          return t.timestamp > 0 ? t.timestamp : 0;
+                        };
+                        auto hm = [](time_t t) { return ESPTime::from_epoch_local(t).strftime("%H:%M"); };
+
+                        const time_t now = id(sntp_time).now().timestamp;
+                        ESPTime n = ESPTime::from_epoch_local(now);
+                        time_t today0 = now - (n.hour * 3600L + n.minute * 60L + n.second);
+                        time_t day0 = id(book_day0);
+                        time_t day1 = day0 + 86400L;
+                        const bool is_today = (day0 == today0);
+
+                        JsonDocument doc;
+                        if (deserializeJson(doc, body)) {
+                          id(msg_text) = "Antwort ungültig";
+                          return;
+                        }
+
+                        // Raster: 30-Min-Slots; heute ab aktuellem Slot, sonst ab Mitternacht
+                        const time_t nmin = ((now + 59) / 60) * 60;
+                        time_t grid0 = is_today ? ((now / 1800) * 1800) : day0;
+                        if (grid0 < day0) grid0 = day0;
+                        time_t day_end = day1;
+
+                        if (is_today) {
+                          // RoomFreeSlotsDto: { roomId, from, to, slots: [{start,end}, ...] }
+                          if (!doc.is<JsonObject>() || !doc["slots"].is<JsonArray>()) {
+                            id(msg_text) = "Antwort ungültig";
+                            return;
+                          }
+                          for (JsonObject s : doc["slots"].as<JsonArray>()) {
+                            time_t a = parse_utc(s["start"] | "");
+                            time_t e = parse_utc(s["end"] | "");
+                            if (!a || !e || e <= a) continue;
+                            // update_end_times erwartet 30-Min-Paare
+                            for (time_t t = a; t + 1800 <= e; t += 1800)
+                              id(free_slots).push_back({t, t + 1800});
+                          }
+                        } else {
+                          if (!doc.is<JsonArray>()) {
+                            id(msg_text) = "Antwort ungültig";
+                            return;
+                          }
+                          struct Bk { time_t a, e; };
+                          std::vector<Bk> books;
+                          for (JsonObject b : doc.as<JsonArray>()) {
+                            time_t a = parse_utc(b["start"] | "");
+                            time_t e = parse_utc(b["end"] | "");
+                            if (!a || !e || e <= a) continue;
+                            const char *st = b["status"] | "";
+                            if (strcmp(st, "Cancelled") == 0) continue;
+                            books.push_back({a, e});
+                          }
+                          auto overlaps = [&](time_t a, time_t b) {
+                            for (auto &x : books) if (x.a < b && x.e > a) return true;
+                            return false;
+                          };
+                          for (time_t a = grid0; a < day_end; a += 1800) {
+                            time_t b = a + 1800;
+                            if (!overlaps(a, b)) id(free_slots).push_back({a, b});
+                          }
+                        }
+
+                        // Tageslabel
+                        {
+                          static const char *WD[] = {"Mo","Di","Mi","Do","Fr","Sa","So"};
+                          ESPTime d = ESPTime::from_epoch_local(day0);
+                          int wi = (d.day_of_week == 1) ? 6 : (int)(d.day_of_week - 2);
+                          char buf[48];
+                          if (is_today)
+                            snprintf(buf, sizeof(buf), "Heute, %02d.%02d.%04d", d.day_of_month, d.month, d.year);
+                          else
+                            snprintf(buf, sizeof(buf), "%s, %02d.%02d.%04d", WD[wi], d.day_of_month, d.month, d.year);
+                          lv_label_set_text(id(book_day_label), buf);
+                        }
+
+                        auto is_free = [&](time_t a) {
+                          for (auto &s : id(free_slots)) if (s.first == a) return true;
+                          return false;
+                        };
+
+                        std::string opts, busy;
+                        time_t busy_from = 0;
+                        int first_free = -1;
+                        for (time_t a = grid0; a < day_end; a += 1800) {
+                          const bool free = is_free(a);
+                          const bool running = is_today && a <= now;
+
+                          if (!free && !busy_from) busy_from = a;
+                          if (free && busy_from) {
+                            busy += (busy.empty() ? "" : ", ") + hm(busy_from) + " - " + hm(a);
+                            busy_from = 0;
+                          }
+
+                          time_t st = (running && free) ? nmin : a;
+                          if (running && free && a + 1800 - st < 5 * 60) continue;
+                          if (free && first_free < 0) first_free = (int)id(start_opts).size();
+                          id(start_opts).push_back(st);
+                          id(start_free).push_back(free);
+                          if (!opts.empty()) opts += "\n";
+                          if (!free)        opts += hm(a) + "  belegt";
+                          else if (running) opts += "Jetzt (" + hm(st) + ")";
+                          else              opts += hm(st);
+                        }
+                        if (busy_from) busy += (busy.empty() ? "" : ", ") + hm(busy_from) + " - " + hm(day_end);
+
+                        if (first_free < 0) {
+                          id(msg_text) = is_today
+                            ? "Keine Buchung und heute\\nkeine freien Zeiten mehr"
+                            : "An diesem Tag keine freien Zeiten";
+                          return;
+                        }
+                        lv_label_set_text(id(busy_label),
+                                          busy.empty() ? (is_today ? "Heute noch keine Buchungen" : "Keine Buchungen an diesem Tag")
+                                                       : ("Belegt: " + busy).c_str());
+                        lv_roller_set_options(id(start_roller)->obj, opts.c_str(), LV_ROLLER_MODE_NORMAL);
+                        lv_roller_set_selected(id(start_roller)->obj, first_free, LV_ANIM_OFF);
+                        id(next_step) = ${step_booking};
+                    - if:
+                        condition:
+                          lambda: 'return id(api_key_invalid);'
+                        then:
+                          - script.execute: update_status_icon
+                    - script.execute:
+                        id: dispatch
+                        step: !lambda 'return id(next_step);'
+                on_error:
+                  - script.execute: net_error
+
+  # ---------- Endzeiten passend zur gewählten Startzeit ----------
+  # Aufeinanderfolgende freie Slots werden zusammengehängt (max. dur_max_min)
+  - id: update_end_times
+    then:
+      - lambda: |-
+          id(end_opts).clear();
+          uint16_t si = lv_roller_get_selected(id(start_roller)->obj);
+          if (si >= id(start_opts).size() || !id(start_free)[si]) {
+            lv_roller_set_options(id(end_roller)->obj, "-", LV_ROLLER_MODE_NORMAL);
+            return;
+          }
+          const time_t st = id(start_opts)[si];
+          const auto &slots = id(free_slots);
+
+          size_t j = 0;
+          while (j < slots.size() && !(slots[j].first <= st && st < slots[j].second)) j++;
+          std::string opts;
+          for (; j < slots.size(); j++) {
+            if (!id(end_opts).empty() && slots[j].first != id(end_opts).back()) break;  // Lücke
+            time_t e = slots[j].second;
+            if (e - st > ${dur_max_min} * 60) break;
+            id(end_opts).push_back(e);
+            if (!opts.empty()) opts += "\n";
+            opts += ESPTime::from_epoch_local(e).strftime("%H:%M") +
+                    " (" + std::to_string((e - st) / 60) + " Min)";
+          }
+          if (opts.empty()) opts = "-";
+          lv_roller_set_options(id(end_roller)->obj, opts.c_str(), LV_ROLLER_MODE_NORMAL);
+          lv_roller_set_selected(id(end_roller)->obj, 0, LV_ANIM_OFF);
+      - if:
+          condition:
+            lambda: 'return !id(end_opts).empty();'
+          then:
+            - lvgl.widget.enable: book_btn
+            - lvgl.label.update:
+                id: booking_status
+                text: ""
+          else:
+            - lvgl.widget.disable: book_btn
+            - lvgl.label.update:
+                id: booking_status
+                text: "Diese Zeit ist bereits gebucht"
+                text_color: 0xE74C3C
+
+  # ---------- (5) Raum buchen ----------
+  # POST /rooms/{roomId}/bookings {userId, start, end}
+  # Header: Authorization Bearer + X-Terminal-Ticket (PIN-Ticket, 2 Min)
+  # Bei checkInOpensAt (bzw. „Jetzt“) direkt step_checkin mit new_booking_id.
+  - id: step_book
+    then:
+      - lvgl.widget.disable: book_btn          # kein Doppelklick
+      - lvgl.label.update:
+          id: booking_status
+          text: "Raum wird gebucht..."
+          text_color: 0x7F849C
+      - http_request.post:
+          url: !lambda 'return std::string("${api_base}/api/v1/rooms/") + id(room_id) + "/bookings";'
+          request_headers:
+            Content-Type: application/json
+            Authorization: Bearer ${api_key}
+            X-Terminal-Ticket: !lambda 'return id(ticket).c_str();'
+          json:
+            userId: !lambda 'return id(user_id);'
+            start: !lambda 'return ESPTime::from_epoch_utc(id(book_start)).strftime("%Y-%m-%dT%H:%M:%SZ");'
+            end: !lambda 'return ESPTime::from_epoch_utc(id(book_end)).strftime("%Y-%m-%dT%H:%M:%SZ");'
+          capture_response: true
+          max_response_buffer_size: 1kB
+          on_response:
+            then:
+              - lambda: |-
+                  ESP_LOGI("flow", "(5) book: HTTP %d %s", response->status_code, body.c_str());
+                  id(next_step) = ${step_msg};
+                  id(msg_ok) = false;
+                  int sc = response->status_code;
+                  if (sc == 401) {
+                    // API: ProblemDetails.extensions.code = invalid_ticket | invalid_api_key
+                    std::string code;
+                    json::parse_json(body, [&](JsonObject root) -> bool {
+                      code = root["code"] | "";
+                      return true;
+                    });
+                    if (code == "invalid_ticket" || id(ticket).empty()) {
+                      id(api_key_invalid) = false;
+                      id(msg_text) = "Sitzung abgelaufen\nBitte Karte erneut scannen";
+                      return;
+                    }
+                  }
+                  if (sc == 401 || sc == 403) {
+                    id(api_key_invalid) = true;
+                    id(msg_text) = "API-Schlüssel ungültig\nKein Zugriff auf die API";
+                    return;
+                  }
+                  if (sc == 409) { id(msg_text) = "Zeit wurde inzwischen belegt"; return; }
+                  if (sc == 400) { id(msg_text) = "Ungültige Zeit"; return; }
+                  if (sc != 201 && sc != 200) { id(msg_text) = "Buchung fehlgeschlagen"; return; }
+                  id(api_key_invalid) = false;
+                  time_t check_in_opens_at = 0;
+                  json::parse_json(body, [&](JsonObject root) -> bool {
+                    if (root["id"].is<const char*>()) id(new_booking_id) = root["id"].as<std::string>();
+                    if (root["checkInOpensAt"].is<const char*>()) {
+                      const char *s = root["checkInOpensAt"];
+                      if (s != nullptr && strlen(s) >= 19) {
+                        std::string d(s, 19);
+                        d[10] = ' ';
+                        ESPTime t{};
+                        if (ESPTime::strptime(d, t)) {
+                          t.recalc_timestamp_utc(false);
+                          if (t.timestamp > 0) check_in_opens_at = t.timestamp;
+                        }
+                      }
+                    }
+                    return true;
+                  });
+                  // Check-in ab checkInOpensAt (API: 10 Min vor Beginn) bzw. bei "Jetzt"
+                  const time_t now = id(sntp_time).now().is_valid() ? id(sntp_time).now().timestamp : 0;
+                  const bool can_check_in = id(book_is_now) ||
+                      (check_in_opens_at > 0 && now >= check_in_opens_at);
+                  lv_label_set_text(id(booking_status), "Raum gebucht");
+                  if (can_check_in) {
+                    lv_label_set_text(id(booking_status), "Raum gebucht - Check-in...");
+                    id(just_booked) = true;
+                    id(next_step) = ${step_checkin};
+                  } else {
+                    id(msg_ok) = true;
+                    id(msg_text) = "Gebucht: " +
+                                   ESPTime::from_epoch_local(id(book_start)).strftime("%d.%m.%Y") + "\n" +
+                                   ESPTime::from_epoch_local(id(book_start)).strftime("%H:%M") + " - " +
+                                   ESPTime::from_epoch_local(id(book_end)).strftime("%H:%M");
+                  }
+              - if:
+                  condition:
+                    lambda: 'return id(api_key_invalid);'
+                  then:
+                    - script.execute: update_status_icon
+              - script.execute:
+                  id: dispatch
+                  step: !lambda 'return id(next_step);'
+          on_error:
+            - script.execute: net_error
+
+  # ---------- Nachricht an User ----------
+  - id: show_message
+    mode: restart
+    then:
+      - script.stop: page_timeout
+      - lvgl.label.update:
+          id: msg_icon
+          text: !lambda 'return id(msg_ok) ? std::string("\uF00C") : std::string("\uF00D");'  # OK / CLOSE
+          text_color: !lambda 'return id(msg_ok) ? lv_color_hex(0x2ECC71) : lv_color_hex(0xE74C3C);'
+      - lvgl.label.update:
+          id: msg_label
+          text: !lambda 'return id(msg_text);'
+      - lvgl.page.show: msg_page
+      - delay: ${msg_duration}
+      - script.execute: reset_to_nfc
+
+  - id: net_error
+    then:
+      - globals.set:
+          id: msg_ok
+          value: 'false'
+      - globals.set:
+          id: msg_text
+          value: '"Keine Verbindung zum Server"'
+      - script.execute: show_message
+
+  # ---------- Inaktivität ----------
+  - id: page_timeout
+    mode: restart
+    then:
+      - delay: ${page_timeout}
+      - logger.log: "Inaktivität -> zurück zur Startseite"
+      - script.execute: reset_to_nfc
+
+  # ---------- PIN abbrechen: UID verwerfen, dann Startseite ----------
+  - id: cancel_pin
+    mode: restart
+    then:
+      - script.stop: page_timeout
+      - lambda: |-
+          id(pincode_reader).clear();
+          id(card_uid).clear();
+          id(pin_hash).clear();
+          id(pin_hint).clear();
+          id(pin_error_shown) = false;
+          id(user_id).clear();
+          id(display_name).clear();
+          id(ticket).clear();
+          id(checked_in_booking_id).clear();
+          id(flow_busy) = false;
+      - lvgl.widget.enable: pin_pad
+      - lvgl.widget.enable: pin_cancel_btn
+      - lvgl.label.update:
+          id: pin_display
+          text: "_ _ _ _"
+          text_color: 0x000000
+      - lvgl.label.update:
+          id: pin_status
+          text: ""
+      - lvgl.label.update:
+          id: nfc_status
+          text: ""
+      - lvgl.page.show: nfc_page
+
+  # ---------- Zurück auf Anfang ----------
+  - id: reset_to_nfc
+    then:
+      - script.stop: page_timeout
+      - lambda: |-
+          id(pincode_reader).clear();
+          id(card_uid).clear();
+          id(pin_hash).clear();
+          id(pin_hint).clear();
+          id(pin_error_shown) = false;
+          id(user_id).clear();
+          id(display_name).clear();
+          id(ticket).clear();
+          id(checked_in_booking_id).clear();
+          id(new_booking_id).clear();
+          id(free_slots).clear();
+          id(start_opts).clear();
+          id(start_free).clear();
+          id(end_opts).clear();
+          id(book_day0) = 0;
+          id(book_cal_month) = 0;
+          id(book_is_now) = false;
+          id(just_booked) = false;
+          id(flow_busy) = false;
+      - lvgl.widget.enable: pin_pad
+      - lvgl.widget.enable: pin_cancel_btn
+      - lvgl.label.update:
+          id: nfc_status
+          text: ""
+      - lvgl.label.update:
+          id: booking_status
+          text: ""
+      - lvgl.page.show: nfc_page

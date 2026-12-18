@@ -1,0 +1,50 @@
+# ============================================================
+# Beispiel-Gerätedatei (ESPHome Dashboard)
+# Kopieren, reader_id / Secrets anpassen, Packages flashen.
+# Secrets: siehe secrets.yaml.example und README.md
+# ============================================================
+esphome:
+  name: display-1
+  friendly_name: Display 1
+
+substitutions:
+  reader_id: "0cd0c057-f6c4-4a76-bf9d-ef831d46a435"
+  # Roher Reader-API-Key (ohne "Bearer "); Header = "Bearer ${api_key}"
+  api_key: !secret display-1__api_key
+  ota_password: !secret display-1__ota_password
+  # Raumfoto: Datei unter hardware/assets/ (Pfad relativ zu dieser YAML)
+  room_image_file: "assets/room.png"
+  room_show_image: "true"
+
+# Remote-Packages vom Repo (nested !include ist bei Git-Packages unzuverlässig).
+# Lokal alternativ: packages: { terminal: !include nfc-p4-7inch_base.yaml }
+packages:
+  terminal:
+    url: https://github.com/NoahEmmenegger/raumverwaltung-iip
+    ref: main
+    path: hardware
+    files:
+      - nfc-p4-7inch_board.yaml
+      - nfc-p4-7inch_platform.yaml
+      - nfc-p4-7inch_ota.yaml
+      - nfc-p4-7inch_nfc.yaml
+      - nfc-p4-7inch_flow.yaml
+      - nfc-p4-7inch_ui.yaml
+
+wifi:
+  networks:
+    - ssid: !secret wifi_home_ssid
+      password: !secret wifi_home_password
+      id: home
+    - ssid: !secret wifi_mobile_ssid
+      password: !secret wifi_mobile_password
+      id: mobile
+  ap:
+    ssid: !secret display-1__ap_ssid
+    password: !secret display-1__ap_password
+
+# Native API (Home Assistant / ESPHome Dashboard); kein Reboot ohne Client
+api:
+  reboot_timeout: 0s
+  encryption:
+    key: !secret display-1__api_encryption_key

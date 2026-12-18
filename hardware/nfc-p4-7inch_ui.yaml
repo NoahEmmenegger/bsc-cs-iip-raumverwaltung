@@ -1,0 +1,3724 @@
+# ============================================================
+# UI: Fonts + LVGL Pages
+# ============================================================
+
+font:
+  - file: "gfonts://Montserrat"
+    id: font_text
+    size: 26
+    glyphsets: [GF_Latin_Core]
+  - file: "gfonts://Montserrat"
+    id: font_title
+    size: 40
+    glyphsets: [GF_Latin_Core]
+  - file: "gfonts://Montserrat"
+    id: font_small
+    size: 16
+    glyphsets: [GF_Latin_Core]
+
+# Raumfoto (Platzhalter in assets/, pro Device überschreibbar)
+image:
+  - platform: file
+    file: ${room_image_file}
+    id: room_photo
+    type: RGB565
+    resize: 480x320
+
+# ============================================================
+# UI
+# ============================================================
+lvgl:
+  id: lvgl_id
+  displays:
+    - my_display
+  touchscreens:
+    - my_touchscreen
+  buffer_size: 50%
+  byte_order: little_endian
+  color_depth: 16
+  log_level: WARN
+  bg_color: 0xFFFFFF
+  text_font: font_text
+
+  # OTA-Overlay: top_layer liegt über allen Pages (top-level widgets
+  # sind bei konfigurierten pages nicht zuverlässig sichtbar).
+  top_layer:
+    widgets:
+      - obj:
+          id: ota_scrim
+          hidden: true
+          align: CENTER
+          width: 100%
+          height: 100%
+          bg_color: 0x000000
+          bg_opa: 60%
+          border_width: 0
+          radius: 0
+          clickable: true
+      - obj:
+          id: ota_box
+          hidden: true
+          align: CENTER
+          width: 70%
+          height: 160
+          radius: 16
+          bg_color: 0x1E1E2E
+          bg_opa: COVER
+          border_width: 0
+          pad_all: 24
+          scrollable: false
+          widgets:
+            - label:
+                id: ota_label
+                align: TOP_MID
+                y: 4
+                text: "Aktualisierung..."
+                text_font: montserrat_28
+                text_color: 0xFFFFFF
+            - bar:
+                id: ota_bar
+                align: BOTTOM_MID
+                y: -8
+                width: 100%
+                height: 32
+                min_value: 0
+                max_value: 100
+                value: 0
+                bg_color: 0x313244
+                bg_opa: COVER
+                indicator:
+                  bg_color: 0x89B4FA
+                  bg_opa: COVER
+
+  pages:
+    # ---------- Startseite ----------
+    - id: nfc_page
+      widgets:
+        - obj:
+            width: 100%
+            height: 100%
+            bg_opa: TRANSP
+            border_width: 0
+            clickable: false
+            scrollable: false
+            pad_bottom: 100
+            layout:
+              type: flex
+              pad_row: 16
+              flex_flow: COLUMN
+              flex_align_main: CENTER
+              flex_align_cross: CENTER
+              flex_align_track: CENTER
+            widgets:
+              - label:
+                  id: room_label
+                  text: "Raum wird geladen..."
+              - label:
+                  id: room_status_label
+                  text: "Status wird geladen..."
+                  text_font: font_title
+                  text_color: 0x7F849C
+              - label:
+                  id: room_status_detail_label
+                  width: 90%
+                  text_align: CENTER
+                  text: ""
+                  text_color: 0x7F849C
+              - label:
+                  # LV_SYMBOL_MINUS + LV_SYMBOL_RIGHT (wie bisher)
+                  text: "\uF068\uF054"
+                  text_font: montserrat_48
+              - label:
+                  text: "Karte scannen"
+                  text_font: font_title
+              - label:
+                  id: nfc_status
+                  text: ""
+                  text_color: 0x7F849C
+        # WLAN-Status (grün = verbunden, rot = offline) – unabhängig von der API
+        - label:
+            id: status_icon
+            align: TOP_RIGHT
+            x: -16
+            y: 12
+            text: "\uF1EB"                 # LV_SYMBOL_WIFI
+            text_font: montserrat_48
+            text_color: 0x7F849C
+        # API-Key-Warnung (sichtbar nur bei 401/403 und WLAN)
+        - label:
+            id: api_status_icon
+            align: TOP_RIGHT
+            x: -72
+            y: 12
+            hidden: true
+            text: "\uF071"                 # LV_SYMBOL_WARNING
+            text_font: montserrat_48
+            text_color: 0xE74C3C
+        # Öffentliche Aktionen ohne Karten-Scan
+        - obj:
+            align: BOTTOM_MID
+            y: -12
+            width: 92%
+            height: SIZE_CONTENT
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            layout:
+              type: flex
+              pad_column: 16
+              flex_flow: ROW
+              flex_align_main: CENTER
+              flex_align_cross: CENTER
+            widgets:
+              - button:
+                  id: info_btn
+                  flex_grow: 1
+                  height: 72
+                  bg_color: 0x89B4FA
+                  on_click:
+                    - script.execute: open_room_info
+                  widgets:
+                    - label:
+                        align: CENTER
+                        text: "Info"
+                        text_font: montserrat_22
+              - button:
+                  id: calendar_btn
+                  flex_grow: 1
+                  height: 72
+                  bg_color: 0xA6E3A1
+                  on_click:
+                    - script.execute: open_room_calendar
+                  widgets:
+                    - label:
+                        align: CENTER
+                        text: "Kalender"
+                        text_font: montserrat_22
+
+    # ---------- Raum-Info (ohne Auth) ----------
+    # Links: Infos | Rechts: Raumfoto (gleiche Höhe)
+    - id: info_page
+      widgets:
+        - button:
+            id: info_back_btn
+            align: TOP_LEFT
+            x: 8
+            y: 8
+            width: 72
+            height: 72
+            radius: 12
+            bg_color: 0x9399B2
+            border_width: 0
+            on_click:
+              - script.execute: show_nfc_home
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "\uF053"
+                  text_font: montserrat_48
+                  text_color: 0xFFFFFF
+        - obj:
+            width: 100%
+            height: 100%
+            bg_opa: TRANSP
+            border_width: 0
+            clickable: false
+            scrollable: false
+            pad_all: 24
+            pad_top: 88
+            pad_left: 96
+            layout:
+              type: flex
+              pad_column: 24
+              flex_flow: ROW
+              flex_align_main: START
+              flex_align_cross: START
+            widgets:
+              - obj:
+                  flex_grow: 1
+                  height: 100%
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: true
+                  layout:
+                    type: flex
+                    pad_row: 12
+                    flex_flow: COLUMN
+                    flex_align_main: START
+                    flex_align_cross: START
+                  widgets:
+                    - label:
+                        text: "Raum-Info"
+                        text_font: font_title
+                    - label:
+                        id: info_body
+                        width: 100%
+                        text_align: LEFT
+                        long_mode: WRAP
+                        text: ""
+              - image:
+                  id: room_photo_img
+                  src: room_photo
+                  radius: 12
+                  clip_corner: true
+
+    # ---------- Buchungskalender (Woche / Tag / Monat) ----------
+    # ESPHome hat kein natives Calendar-Widget → Custom-Layout.
+    # API: GET /rooms/{id}/bookings?from=&to=&activeOnly=true
+    - id: calendar_page
+      widgets:
+        - button:
+            id: calendar_back_btn
+            align: TOP_LEFT
+            x: 8
+            y: 8
+            width: 72
+            height: 72
+            radius: 12
+            bg_color: 0x9399B2
+            border_width: 0
+            on_click:
+              - script.execute: show_nfc_home
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "\uF053"
+                  text_font: montserrat_48
+                  text_color: 0xFFFFFF
+
+        - obj:
+            width: 100%
+            height: 100%
+            bg_opa: TRANSP
+            border_width: 0
+            clickable: false
+            scrollable: false
+            scrollbar_mode: "OFF"
+            pad_top: 16
+            pad_bottom: 104
+            pad_left: 92
+            pad_right: 16
+            layout:
+              type: flex
+              flex_flow: COLUMN
+              pad_row: 6
+              flex_align_main: START
+              flex_align_cross: CENTER
+            widgets:
+              # Schlanker Kopf: nur Periode + Raum (Steuerung unten)
+              - obj:
+                  width: 100%
+                  height: SIZE_CONTENT
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  layout:
+                    type: flex
+                    flex_flow: COLUMN
+                    pad_row: 2
+                    flex_align_main: START
+                    flex_align_cross: START
+                  widgets:
+                    - label:
+                        id: calendar_title
+                        width: 100%
+                        text: "Woche"
+                        text_font: montserrat_28
+                    - label:
+                        id: calendar_subtitle
+                        width: 100%
+                        text: ""
+                        text_color: 0x7F849C
+                        text_font: font_small
+
+              - label:
+                  id: calendar_empty
+                  width: 100%
+                  text_align: CENTER
+                  text: ""
+                  text_color: 0x7F849C
+                  text_font: font_small
+                  hidden: true
+
+              # ---- Wochenansicht ----
+              - obj:
+                  id: cal_view_week
+                  width: 100%
+                  flex_grow: 1
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  scrollbar_mode: "OFF"
+                  layout:
+                    type: flex
+                    flex_flow: ROW
+                    pad_column: 6
+                    flex_align_main: SPACE_EVENLY
+                    flex_align_cross: START
+                  widgets:
+                    - obj:
+                        id: cal_wday_0
+                        width: 12%
+                        flex_grow: 1
+                        height: 100%
+                        radius: 10
+                        bg_color: 0xF5F5F7
+                        border_width: 0
+                        pad_all: 6
+                        layout:
+                          type: flex
+                          flex_flow: COLUMN
+                          pad_row: 4
+                          flex_align_main: START
+                          flex_align_cross: CENTER
+                        widgets:
+                          - button:
+                              id: cal_wh_0
+                              width: 100%
+                              height: 48
+                              radius: 8
+                              bg_color: 0xE8E8ED
+                              border_width: 0
+                              pad_all: 2
+                              on_click:
+                                - script.execute:
+                                    id: cal_open_day
+                                    day_index: 0
+                              widgets:
+                                - label:
+                                    id: cal_wh_label_0
+                                    align: CENTER
+                                    text_align: CENTER
+                                    text: "Mo\n01"
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                          - obj:
+                              width: 100%
+                              flex_grow: 1
+                              bg_opa: TRANSP
+                              border_width: 0
+                              pad_all: 0
+                              layout:
+                                type: flex
+                                flex_flow: COLUMN
+                                pad_row: 4
+                                flex_align_main: START
+                                flex_align_cross: CENTER
+                              widgets:
+                                - label:
+                                    id: cal_ws_0_0
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                                - label:
+                                    id: cal_ws_0_1
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                                - label:
+                                    id: cal_ws_0_2
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                                - label:
+                                    id: cal_ws_0_3
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                    - obj:
+                        id: cal_wday_1
+                        width: 12%
+                        flex_grow: 1
+                        height: 100%
+                        radius: 10
+                        bg_color: 0xF5F5F7
+                        border_width: 0
+                        pad_all: 6
+                        layout:
+                          type: flex
+                          flex_flow: COLUMN
+                          pad_row: 4
+                          flex_align_main: START
+                          flex_align_cross: CENTER
+                        widgets:
+                          - button:
+                              id: cal_wh_1
+                              width: 100%
+                              height: 48
+                              radius: 8
+                              bg_color: 0xE8E8ED
+                              border_width: 0
+                              pad_all: 2
+                              on_click:
+                                - script.execute:
+                                    id: cal_open_day
+                                    day_index: 1
+                              widgets:
+                                - label:
+                                    id: cal_wh_label_1
+                                    align: CENTER
+                                    text_align: CENTER
+                                    text: "Mo\n01"
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                          - obj:
+                              width: 100%
+                              flex_grow: 1
+                              bg_opa: TRANSP
+                              border_width: 0
+                              pad_all: 0
+                              layout:
+                                type: flex
+                                flex_flow: COLUMN
+                                pad_row: 4
+                                flex_align_main: START
+                                flex_align_cross: CENTER
+                              widgets:
+                                - label:
+                                    id: cal_ws_1_0
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                                - label:
+                                    id: cal_ws_1_1
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                                - label:
+                                    id: cal_ws_1_2
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                                - label:
+                                    id: cal_ws_1_3
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                    - obj:
+                        id: cal_wday_2
+                        width: 12%
+                        flex_grow: 1
+                        height: 100%
+                        radius: 10
+                        bg_color: 0xF5F5F7
+                        border_width: 0
+                        pad_all: 6
+                        layout:
+                          type: flex
+                          flex_flow: COLUMN
+                          pad_row: 4
+                          flex_align_main: START
+                          flex_align_cross: CENTER
+                        widgets:
+                          - button:
+                              id: cal_wh_2
+                              width: 100%
+                              height: 48
+                              radius: 8
+                              bg_color: 0xE8E8ED
+                              border_width: 0
+                              pad_all: 2
+                              on_click:
+                                - script.execute:
+                                    id: cal_open_day
+                                    day_index: 2
+                              widgets:
+                                - label:
+                                    id: cal_wh_label_2
+                                    align: CENTER
+                                    text_align: CENTER
+                                    text: "Mo\n01"
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                          - obj:
+                              width: 100%
+                              flex_grow: 1
+                              bg_opa: TRANSP
+                              border_width: 0
+                              pad_all: 0
+                              layout:
+                                type: flex
+                                flex_flow: COLUMN
+                                pad_row: 4
+                                flex_align_main: START
+                                flex_align_cross: CENTER
+                              widgets:
+                                - label:
+                                    id: cal_ws_2_0
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                                - label:
+                                    id: cal_ws_2_1
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                                - label:
+                                    id: cal_ws_2_2
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                                - label:
+                                    id: cal_ws_2_3
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                    - obj:
+                        id: cal_wday_3
+                        width: 12%
+                        flex_grow: 1
+                        height: 100%
+                        radius: 10
+                        bg_color: 0xF5F5F7
+                        border_width: 0
+                        pad_all: 6
+                        layout:
+                          type: flex
+                          flex_flow: COLUMN
+                          pad_row: 4
+                          flex_align_main: START
+                          flex_align_cross: CENTER
+                        widgets:
+                          - button:
+                              id: cal_wh_3
+                              width: 100%
+                              height: 48
+                              radius: 8
+                              bg_color: 0xE8E8ED
+                              border_width: 0
+                              pad_all: 2
+                              on_click:
+                                - script.execute:
+                                    id: cal_open_day
+                                    day_index: 3
+                              widgets:
+                                - label:
+                                    id: cal_wh_label_3
+                                    align: CENTER
+                                    text_align: CENTER
+                                    text: "Mo\n01"
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                          - obj:
+                              width: 100%
+                              flex_grow: 1
+                              bg_opa: TRANSP
+                              border_width: 0
+                              pad_all: 0
+                              layout:
+                                type: flex
+                                flex_flow: COLUMN
+                                pad_row: 4
+                                flex_align_main: START
+                                flex_align_cross: CENTER
+                              widgets:
+                                - label:
+                                    id: cal_ws_3_0
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                                - label:
+                                    id: cal_ws_3_1
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                                - label:
+                                    id: cal_ws_3_2
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                                - label:
+                                    id: cal_ws_3_3
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                    - obj:
+                        id: cal_wday_4
+                        width: 12%
+                        flex_grow: 1
+                        height: 100%
+                        radius: 10
+                        bg_color: 0xF5F5F7
+                        border_width: 0
+                        pad_all: 6
+                        layout:
+                          type: flex
+                          flex_flow: COLUMN
+                          pad_row: 4
+                          flex_align_main: START
+                          flex_align_cross: CENTER
+                        widgets:
+                          - button:
+                              id: cal_wh_4
+                              width: 100%
+                              height: 48
+                              radius: 8
+                              bg_color: 0xE8E8ED
+                              border_width: 0
+                              pad_all: 2
+                              on_click:
+                                - script.execute:
+                                    id: cal_open_day
+                                    day_index: 4
+                              widgets:
+                                - label:
+                                    id: cal_wh_label_4
+                                    align: CENTER
+                                    text_align: CENTER
+                                    text: "Mo\n01"
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                          - obj:
+                              width: 100%
+                              flex_grow: 1
+                              bg_opa: TRANSP
+                              border_width: 0
+                              pad_all: 0
+                              layout:
+                                type: flex
+                                flex_flow: COLUMN
+                                pad_row: 4
+                                flex_align_main: START
+                                flex_align_cross: CENTER
+                              widgets:
+                                - label:
+                                    id: cal_ws_4_0
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                                - label:
+                                    id: cal_ws_4_1
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                                - label:
+                                    id: cal_ws_4_2
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                                - label:
+                                    id: cal_ws_4_3
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                    - obj:
+                        id: cal_wday_5
+                        width: 12%
+                        flex_grow: 1
+                        height: 100%
+                        radius: 10
+                        bg_color: 0xF5F5F7
+                        border_width: 0
+                        pad_all: 6
+                        layout:
+                          type: flex
+                          flex_flow: COLUMN
+                          pad_row: 4
+                          flex_align_main: START
+                          flex_align_cross: CENTER
+                        widgets:
+                          - button:
+                              id: cal_wh_5
+                              width: 100%
+                              height: 48
+                              radius: 8
+                              bg_color: 0xE8E8ED
+                              border_width: 0
+                              pad_all: 2
+                              on_click:
+                                - script.execute:
+                                    id: cal_open_day
+                                    day_index: 5
+                              widgets:
+                                - label:
+                                    id: cal_wh_label_5
+                                    align: CENTER
+                                    text_align: CENTER
+                                    text: "Mo\n01"
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                          - obj:
+                              width: 100%
+                              flex_grow: 1
+                              bg_opa: TRANSP
+                              border_width: 0
+                              pad_all: 0
+                              layout:
+                                type: flex
+                                flex_flow: COLUMN
+                                pad_row: 4
+                                flex_align_main: START
+                                flex_align_cross: CENTER
+                              widgets:
+                                - label:
+                                    id: cal_ws_5_0
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                                - label:
+                                    id: cal_ws_5_1
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                                - label:
+                                    id: cal_ws_5_2
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                                - label:
+                                    id: cal_ws_5_3
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                    - obj:
+                        id: cal_wday_6
+                        width: 12%
+                        flex_grow: 1
+                        height: 100%
+                        radius: 10
+                        bg_color: 0xF5F5F7
+                        border_width: 0
+                        pad_all: 6
+                        layout:
+                          type: flex
+                          flex_flow: COLUMN
+                          pad_row: 4
+                          flex_align_main: START
+                          flex_align_cross: CENTER
+                        widgets:
+                          - button:
+                              id: cal_wh_6
+                              width: 100%
+                              height: 48
+                              radius: 8
+                              bg_color: 0xE8E8ED
+                              border_width: 0
+                              pad_all: 2
+                              on_click:
+                                - script.execute:
+                                    id: cal_open_day
+                                    day_index: 6
+                              widgets:
+                                - label:
+                                    id: cal_wh_label_6
+                                    align: CENTER
+                                    text_align: CENTER
+                                    text: "Mo\n01"
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                          - obj:
+                              width: 100%
+                              flex_grow: 1
+                              bg_opa: TRANSP
+                              border_width: 0
+                              pad_all: 0
+                              layout:
+                                type: flex
+                                flex_flow: COLUMN
+                                pad_row: 4
+                                flex_align_main: START
+                                flex_align_cross: CENTER
+                              widgets:
+                                - label:
+                                    id: cal_ws_6_0
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                                - label:
+                                    id: cal_ws_6_1
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                                - label:
+                                    id: cal_ws_6_2
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+                                - label:
+                                    id: cal_ws_6_3
+                                    width: 100%
+                                    text_align: CENTER
+                                    text: ""
+                                    text_font: font_small
+                                    text_color: 0x1E1E2E
+                                    hidden: true
+
+              # ---- Tagesansicht ----
+              - obj:
+                  id: cal_view_day
+                  width: 100%
+                  flex_grow: 1
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  hidden: true
+                  scrollable: true
+                  layout:
+                    type: flex
+                    flex_flow: COLUMN
+                    pad_row: 8
+                    flex_align_main: START
+                    flex_align_cross: CENTER
+                  widgets:
+                    - obj:
+                        id: cal_dcard_0
+                        width: 100%
+                        height: 64
+                        radius: 12
+                        bg_color: 0xF5F5F7
+                        border_width: 0
+                        pad_all: 12
+                        hidden: true
+                        layout:
+                          type: flex
+                          flex_flow: ROW
+                          pad_column: 16
+                          flex_align_main: SPACE_BETWEEN
+                          flex_align_cross: CENTER
+                        widgets:
+                          - label:
+                              id: cal_dtime_0
+                              text: ""
+                              text_font: montserrat_22
+                          - label:
+                              id: cal_dstatus_0
+                              text: ""
+                              text_color: 0x7F849C
+                    - obj:
+                        id: cal_dcard_1
+                        width: 100%
+                        height: 64
+                        radius: 12
+                        bg_color: 0xF5F5F7
+                        border_width: 0
+                        pad_all: 12
+                        hidden: true
+                        layout:
+                          type: flex
+                          flex_flow: ROW
+                          pad_column: 16
+                          flex_align_main: SPACE_BETWEEN
+                          flex_align_cross: CENTER
+                        widgets:
+                          - label:
+                              id: cal_dtime_1
+                              text: ""
+                              text_font: montserrat_22
+                          - label:
+                              id: cal_dstatus_1
+                              text: ""
+                              text_color: 0x7F849C
+                    - obj:
+                        id: cal_dcard_2
+                        width: 100%
+                        height: 64
+                        radius: 12
+                        bg_color: 0xF5F5F7
+                        border_width: 0
+                        pad_all: 12
+                        hidden: true
+                        layout:
+                          type: flex
+                          flex_flow: ROW
+                          pad_column: 16
+                          flex_align_main: SPACE_BETWEEN
+                          flex_align_cross: CENTER
+                        widgets:
+                          - label:
+                              id: cal_dtime_2
+                              text: ""
+                              text_font: montserrat_22
+                          - label:
+                              id: cal_dstatus_2
+                              text: ""
+                              text_color: 0x7F849C
+                    - obj:
+                        id: cal_dcard_3
+                        width: 100%
+                        height: 64
+                        radius: 12
+                        bg_color: 0xF5F5F7
+                        border_width: 0
+                        pad_all: 12
+                        hidden: true
+                        layout:
+                          type: flex
+                          flex_flow: ROW
+                          pad_column: 16
+                          flex_align_main: SPACE_BETWEEN
+                          flex_align_cross: CENTER
+                        widgets:
+                          - label:
+                              id: cal_dtime_3
+                              text: ""
+                              text_font: montserrat_22
+                          - label:
+                              id: cal_dstatus_3
+                              text: ""
+                              text_color: 0x7F849C
+                    - obj:
+                        id: cal_dcard_4
+                        width: 100%
+                        height: 64
+                        radius: 12
+                        bg_color: 0xF5F5F7
+                        border_width: 0
+                        pad_all: 12
+                        hidden: true
+                        layout:
+                          type: flex
+                          flex_flow: ROW
+                          pad_column: 16
+                          flex_align_main: SPACE_BETWEEN
+                          flex_align_cross: CENTER
+                        widgets:
+                          - label:
+                              id: cal_dtime_4
+                              text: ""
+                              text_font: montserrat_22
+                          - label:
+                              id: cal_dstatus_4
+                              text: ""
+                              text_color: 0x7F849C
+                    - obj:
+                        id: cal_dcard_5
+                        width: 100%
+                        height: 64
+                        radius: 12
+                        bg_color: 0xF5F5F7
+                        border_width: 0
+                        pad_all: 12
+                        hidden: true
+                        layout:
+                          type: flex
+                          flex_flow: ROW
+                          pad_column: 16
+                          flex_align_main: SPACE_BETWEEN
+                          flex_align_cross: CENTER
+                        widgets:
+                          - label:
+                              id: cal_dtime_5
+                              text: ""
+                              text_font: montserrat_22
+                          - label:
+                              id: cal_dstatus_5
+                              text: ""
+                              text_color: 0x7F849C
+                    - obj:
+                        id: cal_dcard_6
+                        width: 100%
+                        height: 64
+                        radius: 12
+                        bg_color: 0xF5F5F7
+                        border_width: 0
+                        pad_all: 12
+                        hidden: true
+                        layout:
+                          type: flex
+                          flex_flow: ROW
+                          pad_column: 16
+                          flex_align_main: SPACE_BETWEEN
+                          flex_align_cross: CENTER
+                        widgets:
+                          - label:
+                              id: cal_dtime_6
+                              text: ""
+                              text_font: montserrat_22
+                          - label:
+                              id: cal_dstatus_6
+                              text: ""
+                              text_color: 0x7F849C
+                    - obj:
+                        id: cal_dcard_7
+                        width: 100%
+                        height: 64
+                        radius: 12
+                        bg_color: 0xF5F5F7
+                        border_width: 0
+                        pad_all: 12
+                        hidden: true
+                        layout:
+                          type: flex
+                          flex_flow: ROW
+                          pad_column: 16
+                          flex_align_main: SPACE_BETWEEN
+                          flex_align_cross: CENTER
+                        widgets:
+                          - label:
+                              id: cal_dtime_7
+                              text: ""
+                              text_font: montserrat_22
+                          - label:
+                              id: cal_dstatus_7
+                              text: ""
+                              text_color: 0x7F849C
+                    - obj:
+                        id: cal_dcard_8
+                        width: 100%
+                        height: 64
+                        radius: 12
+                        bg_color: 0xF5F5F7
+                        border_width: 0
+                        pad_all: 12
+                        hidden: true
+                        layout:
+                          type: flex
+                          flex_flow: ROW
+                          pad_column: 16
+                          flex_align_main: SPACE_BETWEEN
+                          flex_align_cross: CENTER
+                        widgets:
+                          - label:
+                              id: cal_dtime_8
+                              text: ""
+                              text_font: montserrat_22
+                          - label:
+                              id: cal_dstatus_8
+                              text: ""
+                              text_color: 0x7F849C
+                    - obj:
+                        id: cal_dcard_9
+                        width: 100%
+                        height: 64
+                        radius: 12
+                        bg_color: 0xF5F5F7
+                        border_width: 0
+                        pad_all: 12
+                        hidden: true
+                        layout:
+                          type: flex
+                          flex_flow: ROW
+                          pad_column: 16
+                          flex_align_main: SPACE_BETWEEN
+                          flex_align_cross: CENTER
+                        widgets:
+                          - label:
+                              id: cal_dtime_9
+                              text: ""
+                              text_font: montserrat_22
+                          - label:
+                              id: cal_dstatus_9
+                              text: ""
+                              text_color: 0x7F849C
+                    - obj:
+                        id: cal_dcard_10
+                        width: 100%
+                        height: 64
+                        radius: 12
+                        bg_color: 0xF5F5F7
+                        border_width: 0
+                        pad_all: 12
+                        hidden: true
+                        layout:
+                          type: flex
+                          flex_flow: ROW
+                          pad_column: 16
+                          flex_align_main: SPACE_BETWEEN
+                          flex_align_cross: CENTER
+                        widgets:
+                          - label:
+                              id: cal_dtime_10
+                              text: ""
+                              text_font: montserrat_22
+                          - label:
+                              id: cal_dstatus_10
+                              text: ""
+                              text_color: 0x7F849C
+                    - obj:
+                        id: cal_dcard_11
+                        width: 100%
+                        height: 64
+                        radius: 12
+                        bg_color: 0xF5F5F7
+                        border_width: 0
+                        pad_all: 12
+                        hidden: true
+                        layout:
+                          type: flex
+                          flex_flow: ROW
+                          pad_column: 16
+                          flex_align_main: SPACE_BETWEEN
+                          flex_align_cross: CENTER
+                        widgets:
+                          - label:
+                              id: cal_dtime_11
+                              text: ""
+                              text_font: montserrat_22
+                          - label:
+                              id: cal_dstatus_11
+                              text: ""
+                              text_color: 0x7F849C
+
+              # ---- Monatsansicht ----
+              - obj:
+                  id: cal_view_month
+                  width: 100%
+                  flex_grow: 1
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 4
+                  hidden: true
+                  scrollable: false
+                  scrollbar_mode: "OFF"
+                  layout:
+                    type: flex
+                    flex_flow: COLUMN
+                    pad_row: 6
+                    flex_align_main: START
+                    flex_align_cross: CENTER
+                  widgets:
+                    - obj:
+                        id: cal_month_weekdays
+                        width: 100%
+                        height: 44
+                        bg_opa: TRANSP
+                        border_width: 0
+                        scrollable: false
+                        scrollbar_mode: "OFF"
+                        layout:
+                          type: flex
+                          flex_flow: ROW
+                          pad_column: 4
+                          flex_align_main: SPACE_EVENLY
+                          flex_align_cross: CENTER
+                        widgets:
+                          - label:
+                              width: 13%
+                              text_align: CENTER
+                              text: "Mo"
+                              text_font: montserrat_22
+                              text_color: 0x7F849C
+                          - label:
+                              width: 13%
+                              text_align: CENTER
+                              text: "Di"
+                              text_font: montserrat_22
+                              text_color: 0x7F849C
+                          - label:
+                              width: 13%
+                              text_align: CENTER
+                              text: "Mi"
+                              text_font: montserrat_22
+                              text_color: 0x7F849C
+                          - label:
+                              width: 13%
+                              text_align: CENTER
+                              text: "Do"
+                              text_font: montserrat_22
+                              text_color: 0x7F849C
+                          - label:
+                              width: 13%
+                              text_align: CENTER
+                              text: "Fr"
+                              text_font: montserrat_22
+                              text_color: 0x7F849C
+                          - label:
+                              width: 13%
+                              text_align: CENTER
+                              text: "Sa"
+                              text_font: montserrat_22
+                              text_color: 0x7F849C
+                          - label:
+                              width: 13%
+                              text_align: CENTER
+                              text: "So"
+                              text_font: montserrat_22
+                              text_color: 0x7F849C
+                    - obj:
+                        id: cal_month_grid
+                        width: 100%
+                        flex_grow: 1
+                        bg_opa: TRANSP
+                        border_width: 0
+                        scrollable: false
+                        scrollbar_mode: "OFF"
+                        layout:
+                          type: flex
+                          flex_flow: ROW_WRAP
+                          pad_row: 4
+                          pad_column: 4
+                          flex_align_main: SPACE_EVENLY
+                          flex_align_cross: START
+                        widgets:
+                        - button:
+                            id: cal_md_0
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 0
+                            widgets:
+                              - label:
+                                  id: cal_md_label_0
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_1
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 1
+                            widgets:
+                              - label:
+                                  id: cal_md_label_1
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_2
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 2
+                            widgets:
+                              - label:
+                                  id: cal_md_label_2
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_3
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 3
+                            widgets:
+                              - label:
+                                  id: cal_md_label_3
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_4
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 4
+                            widgets:
+                              - label:
+                                  id: cal_md_label_4
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_5
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 5
+                            widgets:
+                              - label:
+                                  id: cal_md_label_5
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_6
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 6
+                            widgets:
+                              - label:
+                                  id: cal_md_label_6
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_7
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 7
+                            widgets:
+                              - label:
+                                  id: cal_md_label_7
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_8
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 8
+                            widgets:
+                              - label:
+                                  id: cal_md_label_8
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_9
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 9
+                            widgets:
+                              - label:
+                                  id: cal_md_label_9
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_10
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 10
+                            widgets:
+                              - label:
+                                  id: cal_md_label_10
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_11
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 11
+                            widgets:
+                              - label:
+                                  id: cal_md_label_11
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_12
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 12
+                            widgets:
+                              - label:
+                                  id: cal_md_label_12
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_13
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 13
+                            widgets:
+                              - label:
+                                  id: cal_md_label_13
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_14
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 14
+                            widgets:
+                              - label:
+                                  id: cal_md_label_14
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_15
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 15
+                            widgets:
+                              - label:
+                                  id: cal_md_label_15
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_16
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 16
+                            widgets:
+                              - label:
+                                  id: cal_md_label_16
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_17
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 17
+                            widgets:
+                              - label:
+                                  id: cal_md_label_17
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_18
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 18
+                            widgets:
+                              - label:
+                                  id: cal_md_label_18
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_19
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 19
+                            widgets:
+                              - label:
+                                  id: cal_md_label_19
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_20
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 20
+                            widgets:
+                              - label:
+                                  id: cal_md_label_20
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_21
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 21
+                            widgets:
+                              - label:
+                                  id: cal_md_label_21
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_22
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 22
+                            widgets:
+                              - label:
+                                  id: cal_md_label_22
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_23
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 23
+                            widgets:
+                              - label:
+                                  id: cal_md_label_23
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_24
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 24
+                            widgets:
+                              - label:
+                                  id: cal_md_label_24
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_25
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 25
+                            widgets:
+                              - label:
+                                  id: cal_md_label_25
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_26
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 26
+                            widgets:
+                              - label:
+                                  id: cal_md_label_26
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_27
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 27
+                            widgets:
+                              - label:
+                                  id: cal_md_label_27
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_28
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 28
+                            widgets:
+                              - label:
+                                  id: cal_md_label_28
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_29
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 29
+                            widgets:
+                              - label:
+                                  id: cal_md_label_29
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_30
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 30
+                            widgets:
+                              - label:
+                                  id: cal_md_label_30
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_31
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 31
+                            widgets:
+                              - label:
+                                  id: cal_md_label_31
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_32
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 32
+                            widgets:
+                              - label:
+                                  id: cal_md_label_32
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_33
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 33
+                            widgets:
+                              - label:
+                                  id: cal_md_label_33
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_34
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 34
+                            widgets:
+                              - label:
+                                  id: cal_md_label_34
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_35
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 35
+                            widgets:
+                              - label:
+                                  id: cal_md_label_35
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_36
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 36
+                            widgets:
+                              - label:
+                                  id: cal_md_label_36
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_37
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 37
+                            widgets:
+                              - label:
+                                  id: cal_md_label_37
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_38
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 38
+                            widgets:
+                              - label:
+                                  id: cal_md_label_38
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_39
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 39
+                            widgets:
+                              - label:
+                                  id: cal_md_label_39
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_40
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 40
+                            widgets:
+                              - label:
+                                  id: cal_md_label_40
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: cal_md_41
+                            width: 13%
+                            height: 46
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: cal_open_month_day
+                                  cell_index: 41
+                            widgets:
+                              - label:
+                                  id: cal_md_label_41
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: 0x1E1E2E
+
+
+        # Steuerung unten: Ansicht + Nav auf gleicher Höhe/Achse
+        - obj:
+            id: cal_bottom_bar
+            align: BOTTOM_MID
+            width: 100%
+            height: 96
+            bg_color: 0xF5F5F7
+            border_width: 0
+            scrollable: false
+            scrollbar_mode: "OFF"
+            pad_left: 96
+            pad_right: 24
+            pad_top: 18
+            pad_bottom: 18
+            layout:
+              type: flex
+              flex_flow: ROW
+              pad_column: 16
+              flex_align_main: SPACE_BETWEEN
+              flex_align_cross: CENTER
+            widgets:
+              # Eine Reihe: gleiche Control-Höhe (56) für Ansicht und Nav
+              - obj:
+                  id: cal_mode_group
+                  height: 56
+                  width: SIZE_CONTENT
+                  radius: 14
+                  bg_color: 0xE8E8ED
+                  border_width: 0
+                  scrollable: false
+                  scrollbar_mode: "OFF"
+                  pad_all: 0
+                  layout:
+                    type: flex
+                    flex_flow: ROW
+                    pad_column: 4
+                    flex_align_main: START
+                    flex_align_cross: CENTER
+                  widgets:
+                    - button:
+                        id: cal_btn_day
+                        width: 108
+                        height: 56
+                        radius: 12
+                        bg_color: 0xE8E8ED
+                        border_width: 0
+                        shadow_opa: TRANSP
+                        pad_all: 0
+                        on_click:
+                          - script.execute:
+                              id: cal_set_mode
+                              mode: 0
+                        widgets:
+                          - label:
+                              align: CENTER
+                              text: "Tag"
+                              text_font: montserrat_22
+                              text_color: 0x1E1E2E
+                    - button:
+                        id: cal_btn_week
+                        width: 108
+                        height: 56
+                        radius: 12
+                        bg_color: 0xFFFFFF
+                        border_width: 0
+                        shadow_opa: TRANSP
+                        pad_all: 0
+                        on_click:
+                          - script.execute:
+                              id: cal_set_mode
+                              mode: 1
+                        widgets:
+                          - label:
+                              align: CENTER
+                              text: "Woche"
+                              text_font: montserrat_22
+                              text_color: 0x1E1E2E
+                    - button:
+                        id: cal_btn_month
+                        width: 108
+                        height: 56
+                        radius: 12
+                        bg_color: 0xE8E8ED
+                        border_width: 0
+                        shadow_opa: TRANSP
+                        pad_all: 0
+                        on_click:
+                          - script.execute:
+                              id: cal_set_mode
+                              mode: 2
+                        widgets:
+                          - label:
+                              align: CENTER
+                              text: "Monat"
+                              text_font: montserrat_22
+                              text_color: 0x1E1E2E
+              - obj:
+                  id: cal_nav_group
+                  height: 56
+                  width: SIZE_CONTENT
+                  bg_opa: TRANSP
+                  border_width: 0
+                  scrollable: false
+                  scrollbar_mode: "OFF"
+                  pad_all: 0
+                  layout:
+                    type: flex
+                    flex_flow: ROW
+                    pad_column: 10
+                    flex_align_main: END
+                    flex_align_cross: CENTER
+                  widgets:
+                    - button:
+                        id: cal_btn_prev
+                        width: 72
+                        height: 56
+                        radius: 12
+                        bg_color: 0xFFFFFF
+                        border_width: 0
+                        shadow_opa: TRANSP
+                        pad_all: 0
+                        on_click:
+                          - script.execute:
+                              id: cal_nav
+                              delta: -1
+                        widgets:
+                          - label:
+                              align: CENTER
+                              text: "\uF053"
+                              text_font: montserrat_28
+                              text_color: 0x1E1E2E
+                    - button:
+                        id: cal_btn_next
+                        width: 72
+                        height: 56
+                        radius: 12
+                        bg_color: 0xFFFFFF
+                        border_width: 0
+                        shadow_opa: TRANSP
+                        pad_all: 0
+                        on_click:
+                          - script.execute:
+                              id: cal_nav
+                              delta: 1
+                        widgets:
+                          - label:
+                              align: CENTER
+                              text: "\uF054"
+                              text_font: montserrat_28
+                              text_color: 0x1E1E2E
+
+    # ---------- Registrierung: QR-Code ----------
+    - id: qr_page
+      widgets:
+        - obj:
+            width: 100%
+            height: 100%
+            bg_opa: TRANSP
+            border_width: 0
+            scrollable: false
+            pad_all: 16
+            layout:
+              type: flex
+              pad_row: 12
+              flex_flow: COLUMN
+              flex_align_main: CENTER
+              flex_align_cross: CENTER
+              flex_align_track: CENTER
+            widgets:
+              - label:
+                  text: "Karte nicht registriert"
+                  text_font: font_title
+              - label:
+                  text: "QR-Code mit dem Smartphone scannen und im WebInterface einloggen"
+                  width: 90%
+                  text_align: CENTER
+              - qrcode:
+                  id: reg_qr
+                  size: 300
+                  text: "${register_url}"
+                  light_color: 0xFFFFFF
+                  dark_color: 0x000000
+              - label:
+                  id: qr_uid
+                  text: ""
+                  text_color: 0x7F849C
+              - button:
+                  width: 40%
+                  height: 64
+                  on_click:
+                    - script.execute: reset_to_nfc
+                  widgets:
+                    - label:
+                        align: CENTER
+                        text: "Fertig"
+
+    # ---------- PIN ----------
+    - id: pin_page
+      widgets:
+        - obj:
+            id: pin_root
+            width: 100%
+            height: 100%
+            bg_opa: TRANSP
+            border_width: 0
+            radius: 0
+            pad_all: 6
+            # Nicht klickbar: Touches fallen durch auf den Zurück-Button oben
+            clickable: false
+            scrollable: false
+            layout:
+              type: flex
+              pad_row: 6
+              flex_flow: COLUMN
+              flex_align_main: START
+              flex_align_cross: CENTER
+              flex_align_track: CENTER
+            widgets:
+              - obj:
+                  id: pin_header
+                  width: 100%
+                  height: SIZE_CONTENT
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  clickable: false
+                  scrollable: false
+                  layout:
+                    type: flex
+                    flex_flow: COLUMN
+                    flex_align_main: CENTER
+                    flex_align_cross: CENTER
+                    flex_align_track: CENTER
+                  widgets:
+                    - label:
+                        id: pin_title
+                        width: 100%
+                        text_align: CENTER
+                        text: "PIN eingeben (4-6 Ziffern)"
+                    - label:
+                        id: pin_display
+                        width: 100%
+                        text_align: CENTER
+                        text: "_ _ _ _"
+                        text_font: montserrat_48   # enthält das Bullet-Symbol
+                    - label:
+                        id: pin_status
+                        width: 100%
+                        text_align: CENTER
+                        text: ""
+              - buttonmatrix:
+                  id: pin_pad
+                  width: 100%
+                  flex_grow: 1
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  pad_row: 6
+                  pad_column: 6
+                  items:
+                    text_font: montserrat_22
+                    radius: 10
+                    border_width: 0
+                    shadow_width: 0
+                  rows:
+                    - buttons:
+                        - { id: k1, text: "1", key_code: "1" }
+                        - { id: k2, text: "2", key_code: "2" }
+                        - { id: k3, text: "3", key_code: "3" }
+                    - buttons:
+                        - { id: k4, text: "4", key_code: "4" }
+                        - { id: k5, text: "5", key_code: "5" }
+                        - { id: k6, text: "6", key_code: "6" }
+                    - buttons:
+                        - { id: k7, text: "7", key_code: "7" }
+                        - { id: k8, text: "8", key_code: "8" }
+                        - { id: k9, text: "9", key_code: "9" }
+                    - buttons:
+                        # LV_SYMBOL_BACKSPACE U+F55A / LV_SYMBOL_OK U+F00C
+                        - { id: k_back, text: "\uF55A", key_code: "<" }
+                        - { id: k0, text: "0", key_code: "0" }
+                        - { id: k_ok, text: "\uF00C", key_code: "#" }
+        # Zuletzt = oberste Layer (Touch + Darstellung)
+        - button:
+            id: pin_cancel_btn
+            align: TOP_LEFT
+            x: 8
+            y: 8
+            width: 72
+            height: 72
+            radius: 12
+            bg_color: 0x9399B2
+            border_width: 0
+            shadow_width: 0
+            pad_all: 0
+            on_click:
+              # UID verwerfen und zurück zur Startseite
+              - script.execute: cancel_pin
+            widgets:
+              - label:
+                  align: CENTER
+                  # LV_SYMBOL_LEFT (FontAwesome U+F053) – in montserrat_* enthalten
+                  text: "\uF053"
+                  text_font: montserrat_48
+                  text_color: 0xFFFFFF
+
+    # ---------- Buchung: Tag wählen (Vergangenheit ausgegraut) ----------
+    # Eine Flex-Spalte: Kopfzeile fest oben, Raster darunter (kein Overlap/Z-Order).
+    - id: book_cal_page
+      widgets:
+        - obj:
+            width: 100%
+            height: 100%
+            bg_opa: TRANSP
+            border_width: 0
+            clickable: false
+            scrollable: false
+            scrollbar_mode: "OFF"
+            pad_top: 12
+            pad_bottom: 12
+            pad_left: 12
+            pad_right: 12
+            layout:
+              type: flex
+              flex_flow: COLUMN
+              pad_row: 10
+              flex_align_main: START
+              flex_align_cross: CENTER
+            widgets:
+              # Kopfzeile: Zurück + Monat-Navigation (opaker Balken, immer über dem Raster)
+              - obj:
+                  width: 100%
+                  height: 80
+                  radius: 12
+                  bg_color: 0xF5F5F7
+                  bg_opa: COVER
+                  border_width: 0
+                  pad_left: 8
+                  pad_right: 8
+                  pad_top: 4
+                  pad_bottom: 4
+                  scrollable: false
+                  layout:
+                    type: flex
+                    flex_flow: ROW
+                    pad_column: 10
+                    flex_align_main: SPACE_BETWEEN
+                    flex_align_cross: CENTER
+                  widgets:
+                    - button:
+                        id: book_cal_back_btn
+                        width: 72
+                        height: 72
+                        radius: 12
+                        bg_color: 0x9399B2
+                        border_width: 0
+                        shadow_opa: TRANSP
+                        on_click:
+                          - lvgl.page.show: booking_page
+                          - script.execute: page_timeout
+                        widgets:
+                          - label:
+                              align: CENTER
+                              text: "\uF053"
+                              text_font: montserrat_48
+                              text_color: 0xFFFFFF
+                    - button:
+                        id: book_cal_prev
+                        width: 64
+                        height: 56
+                        radius: 12
+                        bg_color: 0xE8E8ED
+                        border_width: 0
+                        shadow_opa: TRANSP
+                        on_click:
+                          - script.execute:
+                              id: book_cal_nav
+                              delta: -1
+                        widgets:
+                          - label:
+                              align: CENTER
+                              text: "\uF053"
+                              text_font: montserrat_28
+                              text_color: 0x1E1E2E
+                    - label:
+                        id: book_cal_title
+                        flex_grow: 1
+                        text_align: CENTER
+                        text: "Monat"
+                        text_font: montserrat_28
+                        text_color: 0x1E1E2E
+                    - button:
+                        id: book_cal_next
+                        width: 64
+                        height: 56
+                        radius: 12
+                        bg_color: 0xE8E8ED
+                        border_width: 0
+                        shadow_opa: TRANSP
+                        on_click:
+                          - script.execute:
+                              id: book_cal_nav
+                              delta: 1
+                        widgets:
+                          - label:
+                              align: CENTER
+                              text: "\uF054"
+                              text_font: montserrat_28
+                              text_color: 0x1E1E2E
+              - label:
+                  width: 100%
+                  text_align: CENTER
+                  text: "Tag f\u00fcr die Buchung w\u00e4hlen"
+                  text_color: 0x7F849C
+                  text_font: font_small
+              # Wochentagszeile: feste Höhe ohne Innen-Padding (sonst Clip bei montserrat_22)
+              - obj:
+                  width: 100%
+                  height: 44
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  layout:
+                    type: flex
+                    flex_flow: ROW
+                    pad_column: 4
+                    flex_align_main: SPACE_EVENLY
+                    flex_align_cross: CENTER
+                  widgets:
+                    - label:
+                        width: 13%
+                        height: 100%
+                        text_align: CENTER
+                        text: "Mo"
+                        text_font: montserrat_22
+                        text_color: 0x7F849C
+                    - label:
+                        width: 13%
+                        height: 100%
+                        text_align: CENTER
+                        text: "Di"
+                        text_font: montserrat_22
+                        text_color: 0x7F849C
+                    - label:
+                        width: 13%
+                        height: 100%
+                        text_align: CENTER
+                        text: "Mi"
+                        text_font: montserrat_22
+                        text_color: 0x7F849C
+                    - label:
+                        width: 13%
+                        height: 100%
+                        text_align: CENTER
+                        text: "Do"
+                        text_font: montserrat_22
+                        text_color: 0x7F849C
+                    - label:
+                        width: 13%
+                        height: 100%
+                        text_align: CENTER
+                        text: "Fr"
+                        text_font: montserrat_22
+                        text_color: 0x7F849C
+                    - label:
+                        width: 13%
+                        height: 100%
+                        text_align: CENTER
+                        text: "Sa"
+                        text_font: montserrat_22
+                        text_color: 0x7F849C
+                    - label:
+                        width: 13%
+                        height: 100%
+                        text_align: CENTER
+                        text: "So"
+                        text_font: montserrat_22
+                        text_color: 0x7F849C
+              - obj:
+                  id: book_cal_grid
+                  width: 100%
+                  flex_grow: 1
+                  bg_opa: TRANSP
+                  border_width: 0
+                  scrollable: false
+                  scrollbar_mode: "OFF"
+                  layout:
+                    type: flex
+                    flex_flow: ROW_WRAP
+                    pad_row: 6
+                    pad_column: 4
+                    flex_align_main: SPACE_EVENLY
+                    flex_align_cross: START
+                  widgets:
+                        - button:
+                            id: book_md_0
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 0
+                            widgets:
+                              - label:
+                                  id: book_md_label_0
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_1
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 1
+                            widgets:
+                              - label:
+                                  id: book_md_label_1
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_2
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 2
+                            widgets:
+                              - label:
+                                  id: book_md_label_2
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_3
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 3
+                            widgets:
+                              - label:
+                                  id: book_md_label_3
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_4
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 4
+                            widgets:
+                              - label:
+                                  id: book_md_label_4
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_5
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 5
+                            widgets:
+                              - label:
+                                  id: book_md_label_5
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_6
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 6
+                            widgets:
+                              - label:
+                                  id: book_md_label_6
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_7
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 7
+                            widgets:
+                              - label:
+                                  id: book_md_label_7
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_8
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 8
+                            widgets:
+                              - label:
+                                  id: book_md_label_8
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_9
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 9
+                            widgets:
+                              - label:
+                                  id: book_md_label_9
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_10
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 10
+                            widgets:
+                              - label:
+                                  id: book_md_label_10
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_11
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 11
+                            widgets:
+                              - label:
+                                  id: book_md_label_11
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_12
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 12
+                            widgets:
+                              - label:
+                                  id: book_md_label_12
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_13
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 13
+                            widgets:
+                              - label:
+                                  id: book_md_label_13
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_14
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 14
+                            widgets:
+                              - label:
+                                  id: book_md_label_14
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_15
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 15
+                            widgets:
+                              - label:
+                                  id: book_md_label_15
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_16
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 16
+                            widgets:
+                              - label:
+                                  id: book_md_label_16
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_17
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 17
+                            widgets:
+                              - label:
+                                  id: book_md_label_17
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_18
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 18
+                            widgets:
+                              - label:
+                                  id: book_md_label_18
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_19
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 19
+                            widgets:
+                              - label:
+                                  id: book_md_label_19
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_20
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 20
+                            widgets:
+                              - label:
+                                  id: book_md_label_20
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_21
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 21
+                            widgets:
+                              - label:
+                                  id: book_md_label_21
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_22
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 22
+                            widgets:
+                              - label:
+                                  id: book_md_label_22
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_23
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 23
+                            widgets:
+                              - label:
+                                  id: book_md_label_23
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_24
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 24
+                            widgets:
+                              - label:
+                                  id: book_md_label_24
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_25
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 25
+                            widgets:
+                              - label:
+                                  id: book_md_label_25
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_26
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 26
+                            widgets:
+                              - label:
+                                  id: book_md_label_26
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_27
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 27
+                            widgets:
+                              - label:
+                                  id: book_md_label_27
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_28
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 28
+                            widgets:
+                              - label:
+                                  id: book_md_label_28
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_29
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 29
+                            widgets:
+                              - label:
+                                  id: book_md_label_29
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_30
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 30
+                            widgets:
+                              - label:
+                                  id: book_md_label_30
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_31
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 31
+                            widgets:
+                              - label:
+                                  id: book_md_label_31
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_32
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 32
+                            widgets:
+                              - label:
+                                  id: book_md_label_32
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_33
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 33
+                            widgets:
+                              - label:
+                                  id: book_md_label_33
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_34
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 34
+                            widgets:
+                              - label:
+                                  id: book_md_label_34
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_35
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 35
+                            widgets:
+                              - label:
+                                  id: book_md_label_35
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_36
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 36
+                            widgets:
+                              - label:
+                                  id: book_md_label_36
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_37
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 37
+                            widgets:
+                              - label:
+                                  id: book_md_label_37
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_38
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 38
+                            widgets:
+                              - label:
+                                  id: book_md_label_38
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_39
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 39
+                            widgets:
+                              - label:
+                                  id: book_md_label_39
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_40
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 40
+                            widgets:
+                              - label:
+                                  id: book_md_label_40
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+                        - button:
+                            id: book_md_41
+                            width: 13%
+                            height: 56
+                            radius: 8
+                            bg_color: 0xF5F5F7
+                            border_width: 0
+                            hidden: true
+                            on_click:
+                              - script.execute:
+                                  id: book_pick_day
+                                  cell_index: 41
+                            widgets:
+                              - label:
+                                  id: book_md_label_41
+                                  align: CENTER
+                                  text_align: CENTER
+                                  text: ""
+                                  text_font: montserrat_22
+                                  text_color: 0x1E1E2E
+
+
+    # ---------- Terminal-Buchung: Start + Ende ----------
+    - id: booking_page
+      widgets:
+        - obj:
+            width: 100%
+            height: 100%
+            bg_opa: TRANSP
+            border_width: 0
+            scrollable: false
+            pad_all: 12
+            layout:
+              type: flex
+              pad_row: 10
+              flex_flow: COLUMN
+              flex_align_main: START
+              flex_align_cross: CENTER
+              flex_align_track: CENTER
+            widgets:
+              - label:
+                  text: "Keine Buchung gefunden - Raum jetzt buchen?"
+                  width: 100%
+                  text_align: CENTER
+              - obj:
+                  width: 100%
+                  height: 64
+                  bg_opa: TRANSP
+                  border_width: 0
+                  scrollable: false
+                  layout:
+                    type: flex
+                    flex_flow: ROW
+                    pad_column: 12
+                    flex_align_main: SPACE_BETWEEN
+                    flex_align_cross: CENTER
+                  widgets:
+                    - label:
+                        id: book_day_label
+                        flex_grow: 1
+                        text: "Heute"
+                        text_font: montserrat_22
+                    - button:
+                        id: book_cal_btn
+                        width: 200
+                        height: 56
+                        radius: 12
+                        bg_color: 0x89B4FA
+                        border_width: 0
+                        shadow_opa: TRANSP
+                        on_click:
+                          - script.execute: open_book_calendar
+                        widgets:
+                          - label:
+                              align: CENTER
+                              # Umlaute nur in font_* (GF_Latin_Core), nicht in montserrat_*
+                              text: "Tag w\u00e4hlen"
+                              text_font: font_text
+                              text_color: 0x1E1E2E
+              - label:
+                  id: busy_label
+                  width: 100%
+                  text_align: CENTER
+                  long_mode: WRAP
+                  text: ""
+                  text_color: 0xE74C3C
+              - label:
+                  id: booking_status
+                  text: ""
+                  text_color: 0x7F849C
+              # Zwei Spalten: Start | Ende
+              - obj:
+                  width: 100%
+                  flex_grow: 1
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  layout:
+                    type: flex
+                    pad_column: 16
+                    flex_flow: ROW
+                    flex_align_main: CENTER
+                    flex_align_cross: START
+                    flex_align_track: START
+                  widgets:
+                    - obj:
+                        flex_grow: 1
+                        height: 100%
+                        bg_opa: TRANSP
+                        border_width: 0
+                        pad_all: 0
+                        scrollable: false
+                        layout:
+                          type: flex
+                          pad_row: 6
+                          flex_flow: COLUMN
+                          flex_align_main: START
+                          flex_align_cross: CENTER
+                          flex_align_track: CENTER
+                        widgets:
+                          - label:
+                              text: "Start"
+                          - roller:
+                              id: start_roller
+                              width: 100%
+                              flex_grow: 1
+                              options: ["-"]
+                              mode: NORMAL
+                              text_font: font_title
+                              on_value:
+                                - script.execute: update_end_times
+                    - obj:
+                        flex_grow: 1
+                        height: 100%
+                        bg_opa: TRANSP
+                        border_width: 0
+                        pad_all: 0
+                        scrollable: false
+                        layout:
+                          type: flex
+                          pad_row: 6
+                          flex_flow: COLUMN
+                          flex_align_main: START
+                          flex_align_cross: CENTER
+                          flex_align_track: CENTER
+                        widgets:
+                          - label:
+                              text: "Ende"
+                          - roller:
+                              id: end_roller
+                              width: 100%
+                              flex_grow: 1
+                              options: ["-"]
+                              mode: NORMAL
+                              text_font: font_text
+              # Buttons
+              - obj:
+                  width: 100%
+                  height: SIZE_CONTENT
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  layout:
+                    type: flex
+                    pad_column: 16
+                    flex_flow: ROW
+                    flex_align_main: CENTER
+                    flex_align_cross: CENTER
+                    flex_align_track: CENTER
+                  widgets:
+                    - button:
+                        flex_grow: 1
+                        height: 80
+                        bg_color: 0x9399B2
+                        on_click:
+                          - script.execute: reset_to_nfc
+                        widgets:
+                          - label:
+                              align: CENTER
+                              text: "Abbrechen"
+                    - button:
+                        id: book_btn
+                        flex_grow: 1
+                        height: 80
+                        bg_color: 0x2ECC71
+                        disabled:
+                          bg_color: 0xBAC2DE
+                        on_click:
+                          - lambda: |-
+                              uint16_t si = lv_roller_get_selected(id(start_roller)->obj);
+                              uint16_t ei = lv_roller_get_selected(id(end_roller)->obj);
+                              if (si >= id(start_opts).size() || ei >= id(end_opts).size()) return;
+                              id(book_start)  = id(start_opts)[si];
+                              id(book_end)    = id(end_opts)[ei];
+                              // "Jetzt" = Check-in sofort möglich (ab 10 Min vor Beginn)
+                              id(book_is_now) = id(book_start) <= id(sntp_time).now().timestamp + 600;
+                          - script.stop: page_timeout
+                          - script.execute: step_book
+                        widgets:
+                          - label:
+                              align: CENTER
+                              text: "Buchen"
+
+    # ---------- Nachricht an User ----------
+    - id: msg_page
+      widgets:
+        - obj:
+            width: 100%
+            height: 100%
+            bg_opa: TRANSP
+            border_width: 0
+            scrollable: false
+            layout:
+              type: flex
+              pad_row: 24
+              flex_flow: COLUMN
+              flex_align_main: CENTER
+              flex_align_cross: CENTER
+              flex_align_track: CENTER
+            widgets:
+              - label:
+                  id: msg_icon
+                  text: "\uF00C"                 # LV_SYMBOL_OK
+                  text_font: montserrat_48
+              - label:
+                  id: msg_label
+                  width: 90%
+                  text_align: CENTER
+                  text: ""
+                  text_font: font_title
+              - button:
+                  width: 30%
+                  height: 64
+                  on_click:
+                    - script.stop: show_message
+                    - script.execute: reset_to_nfc
+                  widgets:
+                    - label:
+                        align: CENTER
+                        text: "OK"

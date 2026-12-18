@@ -1,0 +1,107 @@
+# ============================================================
+# Board: CrowPanel / Waveshare ESP32-P4 7" (Display, Touch, Wi-Fi-C6)
+# Pinout und Display-Modell — Flow/UI liegen in den anderen Packages.
+# ============================================================
+esphome:
+  on_boot:
+    - priority: 800
+      then:
+        - logger.log: Backlight ON
+        - delay: 200ms
+        - output.turn_off: power_light
+        - delay: 500ms
+        - light.turn_on:
+            id: back_light
+            brightness: 1
+    # Raumladen bei WLAN: wifi.on_connect in nfc-p4-7inch_platform.yaml
+    # (greift auch bei Reconnect / Connect nach dem Boot-Timeout).
+
+esp32:
+  variant: esp32p4
+  engineering_sample: true
+  cpu_frequency: 360MHZ
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+    advanced:
+      execute_from_psram: true
+      enable_idf_experimental_features: true
+
+psram:
+  speed: 200MHZ
+
+esp_ldo:
+  - channel: 3
+    voltage: 2.5V
+  - channel: 4
+    voltage: 2.5V
+
+# Wi-Fi über Coprozessor ESP32-C6 (SDIO). bus_width: 1 ist für dieses Board nötig.
+esp32_hosted:
+  variant: ESP32C6
+  bus_width: 1
+  reset_pin: GPIO32
+  cmd_pin: GPIO19
+  clk_pin: GPIO18
+  d0_pin: GPIO14
+  d1_pin: GPIO15
+  d2_pin: GPIO16
+  d3_pin: GPIO17
+
+output:
+  - platform: ledc
+    pin: GPIO31
+    id: backlight_pwm
+  - platform: gpio
+    id: power_light
+    pin: GPIO29
+    inverted: true
+
+light:
+  - platform: monochromatic
+    name: "Backlight"
+    output: backlight_pwm
+    id: back_light
+    restore_mode: ALWAYS_ON
+    internal: true
+
+i2c:
+  - id: bus_a
+    sda: GPIO45
+    scl: GPIO46
+    frequency: 400kHz
+    scan: false
+
+touchscreen:
+  - platform: gt911
+    id: my_touchscreen
+    i2c_id: bus_a
+    address: 0x5d
+    reset_pin: 40
+    interrupt_pin: 42
+    transform:
+      swap_xy: false
+      mirror_x: false
+      mirror_y: false
+    on_touch:
+      # Jede Berührung verlängert den Inaktivitäts-Timeout
+      - if:
+          condition:
+            script.is_running: page_timeout
+          then:
+            - script.execute: page_timeout
+
+display:
+  - platform: mipi_dsi
+    id: my_display
+    model: WAVESHARE-ESP32-P4-WIFI6-TOUCH-LCD-7B
+    reset_pin:
+      number: 41
+    auto_clear_enabled: false
+    dimensions:
+      width: 1024
+      height: 600
+    color_order: RGB
+    color_depth: 16
+
+

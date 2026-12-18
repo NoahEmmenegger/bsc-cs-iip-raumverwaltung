@@ -1,0 +1,57 @@
+# ============================================================
+# Plattform-Defaults (API, Logger, HTTP, Zeit) — kein Board-Pinout
+# Device-YAML überschreibt reader_id, api_key, ota_password, WiFi, …
+# ============================================================
+
+substitutions:
+  api_base: "https://raumverwaltung.app.noahemmenegger.ch"
+  # Karten-Registrierung im WebInterface; Terminal hängt ?cardId=<UID> an
+  register_url: "https://raumverwaltung.app.noahemmenegger.ch/register-card"
+  # Device-YAML muss ota_password setzen (siehe nfc-p4-7inch_sample.yaml)
+  ota_password: ""
+  dur_max_min: "240"        # max. Buchungsdauer am Terminal (Minuten)
+  page_timeout: "60s"       # Inaktivität → zurück zur Startseite
+  msg_duration: "5s"        # Anzeigedauer von Erfolgs-/Fehlermeldungen
+  # Raumfoto (bis die API Bilder liefert): Pfad relativ zur Device-YAML
+  room_image_file: "assets/room.png"
+  room_show_image: "true"   # "false" = auf Info-Seite ausblenden
+  # Schritte für Script "dispatch" (Kartenflow)
+  step_msg: "0"             # Nachricht an User
+  step_pin: "1"             # PIN-Eingabe
+  step_qr: "2"              # Registrierungs-QR-Code
+  step_checkin: "3"         # Check-in
+  step_checkout: "4"        # Check-out
+  step_booking: "5"         # Start + Ende wählen
+  step_slots: "6"           # freie Zeiten laden
+
+captive_portal:
+
+# Sofort nach WLAN-Connect Raum laden (Boot, Reconnect, verspäteter Connect).
+# Netzwerke/AP kommen aus der Device-YAML und werden gemerged.
+wifi:
+  on_connect:
+    - logger.log: "WLAN verbunden - Rauminformationen werden geladen"
+    - script.execute: fetch_room
+
+logger:
+  level: INFO
+  logs:
+    # Touch-Press/Release (indev_proc_*) sonst sehr laut
+    lvgl: WARN
+  hardware_uart: UART0
+
+http_request:
+  timeout: 10s
+  verify_ssl: true
+  watchdog_timeout: 20s
+
+json:
+
+# SHA-256 für PIN-Hash (ESP32: mbedtls / PSA, hardwarebeschleunigt)
+sha256:
+
+# Für „Jetzt“, Buchungszeiten und Kalender (Europe/Zurich)
+time:
+  - platform: sntp
+    id: sntp_time
+    timezone: Europe/Zurich

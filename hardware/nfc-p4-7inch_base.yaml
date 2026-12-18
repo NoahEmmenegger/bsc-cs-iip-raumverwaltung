@@ -1,0 +1,14 @@
+# ============================================================
+# Package-Aggregator (lokal)
+# Gerätedatei: packages: { terminal: !include nfc-p4-7inch_base.yaml }
+# Remote-Git: Dateien einzeln listen (siehe nfc-p4-7inch_sample.yaml).
+# Dokumentation: README.md
+# ============================================================
+
+packages:
+  board: !include nfc-p4-7inch_board.yaml
+  platform: !include nfc-p4-7inch_platform.yaml
+  ota: !include nfc-p4-7inch_ota.yaml
+  nfc: !include nfc-p4-7inch_nfc.yaml
+  flow: !include nfc-p4-7inch_flow.yaml
+  ui: !include nfc-p4-7inch_ui.yaml
